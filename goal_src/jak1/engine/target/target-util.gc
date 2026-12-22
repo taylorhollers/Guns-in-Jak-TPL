@@ -57,9 +57,18 @@
               (vector-copy!
                 (-> self root trans)
                 (-> *target* node-list data 46 bone position))
-              (quaternion-copy!
-                (-> self root quat)
-                (-> *target* control quat)))
+              (let ((gun-matrix
+                      (matrix-copy!
+                        (new 'stack-no-clear 'matrix)
+                        (-> *target* node-list data 46 bone transform))))
+
+                (vector-normalize! (-> gun-matrix vector 0) 1.0)
+                (vector-normalize! (-> gun-matrix vector 1) 1.0)
+                (vector-normalize! (-> gun-matrix vector 2) 1.0)
+
+                (matrix->quaternion
+                  (-> self root quat)
+                  gun-matrix)))
             (logior! (-> self draw status)
                      (draw-status hidden))))
       (ja-post)))

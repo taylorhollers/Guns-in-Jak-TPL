@@ -328,6 +328,7 @@
   "sidekick-ag.go"
   "gun-ag.go"
   "eichar-gun-test-ag.go"
+  "scatter-wave-test-ag.go"
   "eichar-board+0-ag.go"
   "deathcam-ag.go"
   "game-cnt.go"

@@ -110,6 +110,28 @@
     (logior! (-> arg0 status) sv-80)
     (the-as cshape-moving-flags sv-80)))
 
+
+;; Custom Scatter Gun projectile visual
+(defpartgroup group-scatter-projectile
+  :id 900
+  :duration (seconds 4)
+  :bounds (static-bspherem 0 0 0 1)
+  :parts
+  ((sp-item 3000 :flags (launch-asap))))
+
+(defpart 3000
+  :init-specs
+  ((:texture (hotdot effects))
+   (:num 3.0)
+   (:scale-x (meters 0.60))
+   (:scale-y :copy scale-x)
+   (:r 128.0)
+   (:g 48.0)
+   (:b 10.0)
+   (:a 128.0)
+   (:timer (seconds 0.50))
+   (:flags (bit2 bit3))))
+
 (defpartgroup group-yellow-eco-fireball
   :id 102
   :duration (seconds 1)
@@ -597,7 +619,7 @@
   :virtual #t
   :code
     (behavior ()
-      (process-spawn part-tracker
+      (when (not (logtest? (-> self options) 4096)) (process-spawn part-tracker
                      :init
                      part-tracker-init
                      group-part-yellow-eco-fireball-hit
@@ -607,7 +629,7 @@
                      #f
                      (-> self root root-prim prim-core)
                      :to
-                     *entity-pool*)
+                     *entity-pool*))
       (if (nonzero? (-> self sound-id)) (sound-stop (-> self sound-id)))
       (sound-play "yellow-explode")
       (suspend)
@@ -617,7 +639,7 @@
   :virtual #t
   :code
     (behavior ()
-      (process-spawn part-tracker
+      (when (not (logtest? (-> self options) 4096)) (process-spawn part-tracker
                      :init
                      part-tracker-init
                      group-part-yellow-eco-fireball-hit
@@ -627,7 +649,7 @@
                      #f
                      (-> self root root-prim prim-core)
                      :to
-                     *entity-pool*)
+                     *entity-pool*))
       (if (nonzero? (-> self sound-id)) (sound-stop (-> self sound-id)))
       (sound-play "yellow-fizzle")
       (suspend)
@@ -734,10 +756,14 @@
       (set! (-> *part-id-table* 358 init-specs 11 initial-valuef) (the float (sar (shl (the int (+ -16384.0 f30-0)) 48) 48)))
       (sound-play "yellow-fire")
       (set! (-> this sound-id) (sound-play "yellow-buzz"))
-      (if (not (logtest? (-> this options) 416))
+      (if (not (logtest? (-> this options) 4512))
         (process-spawn part-tracker :init part-tracker-init group-part-yellow-eco-fireball-launcher -1 #f #f #f s5-0 :to this))
       (set! (-> *part-id-table* 350 init-specs 2 initial-valuef) f30-0)))
-  (set! (-> this part) (create-launch-control group-yellow-eco-fireball this))
+  (set! (-> this part) (create-launch-control
+          (if (logtest? (-> this options) 4096)
+              (-> *part-group-id-table* 900)
+              group-yellow-eco-fireball)
+          this))
   (when *target*
     (case (-> *target* current-level name)
       (('swamp)
@@ -786,8 +812,10 @@
            (set! (-> *part-id-table* 353 init-specs 16 initial-valuef) (the-as float 0))
            (set! (-> *part-id-table* 353 init-specs 16 random-rangef) (the-as float 0))
            0)
-         (spawn (-> this part) (-> this root root-prim prim-core world-sphere))))
-      (else (spawn (-> this part) (-> this root root-prim prim-core world-sphere))))
+         (when (not (logtest? (-> this options) 4096))
+            (spawn (-> this part) (-> this root root-prim prim-core world-sphere)))))
+      (else (when (not (logtest? (-> this options) 4096))
+            (spawn (-> this part) (-> this root root-prim prim-core world-sphere)))))
     (let ((s5-0 (the-as sound-rpc-set-param (get-sound-buffer-entry))))
       (set! (-> s5-0 command) (sound-command set-param))
       (set! (-> s5-0 id) (-> this sound-id))

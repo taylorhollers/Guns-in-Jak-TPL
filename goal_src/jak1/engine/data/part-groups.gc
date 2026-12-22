@@ -674,3 +674,5 @@
 (defconstant group-sunken-heatpipe-242 (-> *part-group-id-table* 426))
 (defconstant group-sunken-heatpipe-243 (-> *part-group-id-table* 427))
 
+
+(defconstant group-scatter-projectile (-> *part-group-id-table* 900))

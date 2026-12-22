@@ -13,6 +13,8 @@
 
 (define-extern target-post (function none :behavior target))
 
+(define-extern target-scatter-spawn-test (function none :behavior target))
+
 (define-extern target-walk-event-handler (function process int symbol event-message-block object :behavior target))
 
 (define-extern target-land-effect (function none :behavior target))
@@ -217,29 +219,756 @@
       (go target-stance))
   :post target-no-move-post)
 ;; Scatter Gun experimental holding stance
+(defbehavior scatter-gun-init-var-jump target ((arg0 float) (arg1 float) (arg2 vector) (arg3 vector) (arg4 vector))
+  (logclear! (-> self control status) (cshape-moving-flags t-ceil-sticky))
+  (delete-back-vel)
+  (when (not (time-elapsed? (-> self control rider-time) (seconds 0.05)))
+    (let ((f0-1 (fmax 0.0 (fmin 28672.0 (* 0.5 (vector-dot (-> self control dynam gravity-normal) (-> self control rider-last-move)))))))
+      (set! arg0 (+ arg0 f0-1))
+      (set! arg1 (+ arg1 f0-1)))
+    (when (or (logtest? (-> self control current-surface flags) (surface-flags moving-ground))
+              (= (-> self control poly-pat material) (pat-material rotate)))
+      (+! (-> self control transv x) (-> self control rider-last-move x))
+      (+! (-> self control transv z) (-> self control rider-last-move z))))
+  (set! (-> self control unknown-float123) 0.0)
+  (set! (-> self control unknown-float124) 0.0)
+  (cond
+    (arg3
+     (set! (-> self control unknown-uint20) (the-as uint (- arg0 (+ -409.6 (-> *TARGET-bank* jump-collide-offset)))))
+     (set! (-> self control did-move-to-pole-or-max-jump-height)
+           (the-as int (- arg1 (-> *TARGET-bank* jump-collide-offset)))))
+    (else
+     (set! (-> self control unknown-uint20) (the-as uint arg0))
+     (set! (-> self control did-move-to-pole-or-max-jump-height) (the-as int arg1))))
+  (when arg2
+    (let ((s4-1 (new-stack-vector0)))
+      (let ((f0-16 (vector-dot (-> self control dynam gravity-normal) arg4)))
+        0.0
+        (vector-! s4-1 arg4 (vector-float*! s4-1 (-> self control dynam gravity-normal) f0-16)))
+      (let* ((f0-17 (vector-length s4-1))
+             (f1-11 f0-17)
+             (f2-7 (- (sqrtf (* 2.0 (-> self control dynam gravity-length) arg0))
+                      (* 0.008333334 (- (-> self control dynam gravity-length))))))
+        (vector+! arg4
+                  (vector-float*! arg4 (-> self control dynam gravity-normal) f2-7)
+                  (vector-float*! s4-1 s4-1 (/ f0-17 f1-11))))))
+  (let ((v0-2 (-> self control unknown-vector102))) (set! (-> v0-2 quad) (-> self control trans quad)) v0-2))
+
+(defbehavior scatter-gun-mod-var-jump target ((arg0 symbol) (arg1 symbol) (arg2 symbol) (arg3 vector))
+  (local-vars (v0-2 vector))
+  (let ((f30-0 (* 0.033333335 (the float (- (current-time) (-> self state-time))))))
+    (cond
+      ((or (< 1.0 f30-0) (< (-> self control unknown-float123) 0.0) (not arg2))
+       (set! (-> self control unknown-float123) -1.0))
+      (else
+       (set! (-> self control unknown-float123) f30-0)
+       (set! (-> self control unknown-float124) f30-0)
+       (when arg0
+         (let ((s3-1 (vector-! (new-stack-vector0) (-> self control trans) (-> self control unknown-vector102)))
+               (s4-0 (new-stack-vector0)))
+           (let ((f0-5 (vector-dot (-> self control dynam gravity-normal) arg3)))
+             0.0
+             (vector-! s4-0 arg3 (vector-float*! s4-0 (-> self control dynam gravity-normal) f0-5)))
+           (let* ((f28-0 (vector-length s4-0))
+                  (f26-0 f28-0)
+                  (f0-13 (- (sqrtf (* 2.0
+                                      (-> self control dynam gravity-length)
+                                      (- (lerp-scale (the-as float (-> self control unknown-uint20))
+                                                     (the-as float (-> self control unknown-uint30))
+                                                     f30-0
+                                                     (the-as float 0.0)
+                                                     (the-as float 1.0))
+                                         (vector-dot (-> self control dynam gravity-normal) s3-1))))
+                            (* 0.008333334 (- (-> self control dynam gravity-length))))))
+             (vector+! arg3
+                       (vector-float*! arg3 (-> self control dynam gravity-normal) f0-13)
+                       (vector-float*! s4-0 s4-0 (/ f28-0 f26-0)))))))))
+  0
+  (when (and arg1 (ja-group) (and (-> (ja-group) extra) #t))
+    (let ((v1-57 (res-lump-struct (-> (ja-group) extra) 'collide-offset vector :time (ja-frame-num 0))))
+      (cond
+        (v1-57 (set! v0-2 (-> self control unknown-vector13)) (set! (-> v0-2 quad) (-> v1-57 quad)))
+        (else (set! v0-2 (-> self control unknown-vector13)) (set! (-> v0-2 quad) (the-as uint128 0)))))
+    v0-2))
+
+
+(define *scatter-gun-jump-active* #f)
+
+
+(define *scatter-gun-double-used* #f)
+(define *scatter-gun-double-armed* #f)
+(define *scatter-gun-restart-jump-anim* #f)
+
+
+(define *scatter-pump-active* #f)
+(define *scatter-pump-reported* #f)
+(define *scatter-pump-frame* 0.0)
+(define *scatter-pump-anim* (the-as art-joint-anim #f))
+(define *scatter-pump-group* (the-as art-group #f))
+(define *scatter-pump-control* (the-as joint-control #f))
+(define *scatter-pump-walk* (the-as art-joint-anim #f))
+(define *scatter-pump-run* (the-as art-joint-anim #f))
+(define *scatter-pump-idle* (the-as art-joint-anim #f))
+
+(deftype scatter-pump-pose-buffer (structure)
+  ((data vector 256 :inline)))
+
+(define *scatter-pump-buffer*
+  (new 'static 'scatter-pump-pose-buffer))
+
+(defun scatter-pump-upper-joint? ((name string))
+  (or (string= name "upper_body")
+(string= name "chest")
+(string= name "neckA")
+(string= name "neckB")
+(string= name "MhairA")
+(string= name "MhairB")
+(string= name "Learbase")
+(string= name "Learmid")
+(string= name "Rearbase")
+(string= name "Rearmid")
+(string= name "horns")
+(string= name "Lshould")
+(string= name "Larm")
+(string= name "Lforarm")
+(string= name "sk_lhand")
+(string= name "lthumA")
+(string= name "lthumB")
+(string= name "lindA")
+(string= name "lindB")
+(string= name "lringA")
+(string= name "lringB")
+(string= name "lmidA")
+(string= name "lmidB")
+(string= name "lpinkA")
+(string= name "lpinkB")
+(string= name "Rshould")
+(string= name "Rarm")
+(string= name "Rforarm")
+(string= name "sk_rhand")
+(string= name "rthumA")
+(string= name "rthumB")
+(string= name "rindA")
+(string= name "rindB")
+(string= name "rringA")
+(string= name "rringB")
+(string= name "rmidA")
+(string= name "rmidB")
+(string= name "rpinkA")
+(string= name "rpinkB")
+(string= name "LshoulderPad")
+(string= name "packStrapTop")
+(string= name "gun")))
+
+(defun scatter-pump-prebind
+    ((data pointer) (count int) (obj process-drawable))
+
+  (when (and *scatter-pump-active*
+             *scatter-pump-anim*
+             *scatter-pump-control*
+             (= (-> obj draw art-group) *scatter-pump-group*)
+             (> count 2)
+             (<= count 80)
+             (or
+               (= (-> obj skel root-channel 0 frame-group)
+                  *scatter-pump-walk*)
+               (= (-> obj skel root-channel 0 frame-group)
+                  *scatter-pump-run*)
+               (= (-> obj skel root-channel 0 frame-group)
+                  *scatter-pump-idle*)))
+
+    (let* ((geo
+             (the-as art-joint-geo
+               (-> *scatter-pump-group* data 0)))
+           (saved
+             (the-as pointer *scatter-pump-buffer*))
+           (original-skel (-> obj skel))
+           (sample *scatter-pump-control*)
+           (bytes (+ 128 (* 48 (- count 2))))
+           (last-frame
+             (the float
+               (- (-> *scatter-pump-anim* data 0 length) 1)))
+           (weight
+             (fmax 0.0
+               (fmin 1.0
+                 (fmin
+                   (/ *scatter-pump-frame* 2.0)
+                   (/ (- last-frame *scatter-pump-frame*) 4.0)))))
+           (matched 0))
+
+      (when (= (-> geo length) count)
+
+        ;; Preserve the current locomotion pose.
+        (mem-copy! saved data bytes)
+
+        ;; Set up a separate firing animation channel.
+        (set! (-> sample active-channels) 1)
+
+        (set! (-> sample root-channel)
+          (the-as (inline-array joint-control-channel)
+            (-> sample channel)))
+
+        (set! (-> sample channel 0 command) 'push)
+        (set! (-> sample channel 0 group-size) 1)
+        (set! (-> sample channel 0 group-sub-index) 0)
+
+        (set! (-> sample channel 0 frame-group)
+          *scatter-pump-anim*)
+
+        (set! (-> sample channel 0 frame-num)
+          (fmin last-frame *scatter-pump-frame*))
+
+        (set! (-> sample channel 0 frame-interp) 1.0)
+
+        ;; Sample firing without advancing movement channels.
+        (set! (-> obj skel) sample)
+
+        (create-interpolated-joint-animation-frame
+          (the-as (inline-array vector) data)
+          count obj)
+
+        (set! (-> obj skel) original-skel)
+
+        ;; Blend only the selected upper-body joints.
+        (dotimes (i count)
+          (when (and (>= i 2)
+                     (scatter-pump-upper-joint?
+                       (-> geo data i name)))
+
+            (let* ((offset (+ 128 (* 48 (- i 2))))
+                   (base-pose
+                     (the-as transformq (&+ saved offset)))
+                   (fire-pose
+                     (the-as transformq (&+ data offset))))
+
+              (vector-lerp!
+                (-> base-pose trans)
+                (-> base-pose trans)
+                (-> fire-pose trans)
+                weight)
+
+              (quaternion-slerp!
+                (-> base-pose quat)
+                (-> base-pose quat)
+                (-> fire-pose quat)
+                weight)
+
+              (+! matched 1))))
+
+        ;; Restore locomotion with the merged upper-body pose.
+        (mem-copy! data saved bytes)
+
+        (when (not *scatter-pump-reported*)
+          (set! *scatter-pump-reported* #t)
+          (format #t "GUNPUMP: Upper joints blended: ~D~%"
+            matched)))))
+
+  (none))
+
 (defstate target-gun-stance (target)
+  :event
+    (behavior ((proc process) (argc int)
+               (message symbol) (block event-message-block))
+      (if (and (= message 'touched)
+               (-> self control danger-mode)
+               ((method-of-type touching-shapes-entry prims-touching?)
+                 (the-as touching-shapes-entry (-> block param 0))
+                 (-> self control)
+                 (the-as uint 224)))
+
+          (let ((attack-event
+                  (new 'stack-no-clear 'event-message-block)))
+            (set! (-> attack-event from) self)
+            (set! (-> attack-event num-params) 4)
+            (set! (-> attack-event message) 'attack)
+            (set! (-> attack-event param 0) (-> block param 0))
+            (set! (-> attack-event param 1)
+                  (the-as uint (-> self control danger-mode)))
+            (set! (-> attack-event param 2)
+                  (the-as uint (-> self control target-attack-id)))
+            (set! (-> attack-event param 3)
+                  (the-as uint (-> self control attack-count)))
+            (send-event-function proc attack-event))
+
+          (target-standard-event-handler proc argc message block)))
   :enter
     (behavior ()
-      (target-set-gun-lod 'gun))
+      (format #t "GUNTRACE 1: Before skeleton swap~%")
+      (set! *scatter-gun-jump-active* #f)
+      (target-set-gun-lod 'gun)
+      (format #t "GUNTRACE 2: After skeleton swap~%"))
   :exit
     (behavior ()
+      (set! *scatter-gun-jump-active* #f)
+      (target-danger-set! 'harmless #f)
       (target-set-gun-lod 'normal))
   :trans
     (behavior ()
-      (if (recently-pressed? circle)
-          (go target-stance)))
+
+
+      (cond
+        ((logtest? (-> self control status)
+                   (cshape-moving-flags onsurf))
+
+         (set! *scatter-gun-jump-active* #f)
+         (set! *scatter-gun-double-used* #f)
+         (set! *scatter-gun-double-armed* #f)
+         (set! *scatter-gun-restart-jump-anim* #f)
+         (set! (-> self control mod-surface) *walk-mods*)
+
+         (when (and (recently-pressed? x) (can-jump? #f))
+           (set-time! (-> self state-time))
+
+           (scatter-gun-init-var-jump
+             (-> *TARGET-bank* jump-height-min)
+             (-> *TARGET-bank* jump-height-max)
+             (the-as vector #t)
+             (the-as vector #f)
+             (-> self control transv))
+
+           (logclear! (-> self control status)
+                      (cshape-moving-flags onsurf onground tsurf))
+
+           (set! (-> self control mod-surface) *jump-mods*)
+           (set! *scatter-gun-jump-active* #t)
+           (format #t "GUNJUMP: First jump~%")))
+
+        (*scatter-gun-jump-active*
+
+         (when (not (cpad-hold? (-> self control cpad number) x))
+           (set! *scatter-gun-double-armed* #t))
+
+         (cond
+           ((and *scatter-gun-double-armed*
+                 (not *scatter-gun-double-used*)
+                 (cpad-pressed? (-> self control cpad number) x)
+                 (< (vector-dot (-> self control dynam gravity-normal)
+                                (-> self control transv)) 12288.0)
+                 (< -61440.0
+                    (vector-dot (-> self control dynam gravity-normal)
+                                (-> self control transv)))
+                 (not (logtest? (-> self water flag)
+                                (water-flag touch-water)))
+                 (not (logtest? (-> self state-flags)
+                                (state-flags prevent-jump))))
+
+            (set-time! (-> self state-time))
+
+            (scatter-gun-init-var-jump
+              (-> *TARGET-bank* double-jump-height-min)
+              (-> *TARGET-bank* double-jump-height-max)
+              (the-as vector #t)
+              (the-as vector #f)
+              (-> self control transv))
+
+            (logclear! (-> self control status)
+                       (cshape-moving-flags onsurf onground tsurf))
+
+            (set! (-> self control mod-surface) *double-jump-mods*)
+            (set! *scatter-gun-double-used* #t)
+            (set! *scatter-gun-restart-jump-anim* #t)
+            (format #t "GUNJUMP: DOUBLE JUMP~%"))
+
+           (else
+            (scatter-gun-mod-var-jump
+              #t
+              #f
+              (cpad-hold? (-> self control cpad number) x)
+              (-> self control transv)))))))
   :code
     (behavior ()
       (ja-channel-set! 1)
-      (ja :group!
-          (the art-joint-anim
-            (-> (art-group-get-by-name *level* "eichar-gun-test") data 2))
-          :num! (identity 0.0))
-      (until #f
-        (set-forward-vel 0.0)
-        (suspend))
-      #f)
-  :post ja-post)
+
+      (let* ((ag (art-group-get-by-name
+                   (-> *level* level-default) "eichar-gun-test"))
+
+             (idle-anim (the art-joint-anim (-> ag data 2)))
+             (walk-anim idle-anim)
+             (run-anim idle-anim)
+             (jump-anim idle-anim)
+             (land-anim idle-anim)
+             (fire-anim idle-anim)
+             (draw-anim idle-anim)
+             (melee-anim idle-anim)
+             (melee-end idle-anim)
+             (spin-anim idle-anim)
+             (spin-end idle-anim)
+             (flop-anim idle-anim)
+             (flop-loop idle-anim)
+             (flop-land idle-anim)
+             (action 'draw)
+             (fire-armed #f)
+             (was-airborne #f)
+             (visual-airborne #f)
+             (airborne-time 0.0)
+             (planar-velocity (new 'stack-no-clear 'vector))
+             (locomotion-speed 0.0)
+             (moving-now #f)
+             (previous-x (-> self root trans x))
+             (previous-z (-> self root trans z))
+             (trace-count 0)
+             (move-fire-cooldown 0.0))
+
+        (dotimes (i (-> ag length))
+          (let ((name (-> ag data i name)))
+            (cond
+              ((string= name "jakb-gun-front-walk")
+               (set! walk-anim (the art-joint-anim (-> ag data i))))
+              ((string= name "jakb-gun-front-run")
+               (set! run-anim (the art-joint-anim (-> ag data i))))
+              ((string= name "jakb-gun-front-jump")
+               (set! jump-anim (the art-joint-anim (-> ag data i))))
+              ((string= name "jakb-gun-front-jump-land")
+               (set! land-anim (the art-joint-anim (-> ag data i))))
+              ((string= name "jakb-gun-red-fire")
+               (set! fire-anim (the art-joint-anim (-> ag data i))))
+              ((string= name "jakb-gun-red-takeout")
+               (set! draw-anim (the art-joint-anim (-> ag data i))))
+              ((string= name "jakb-gun-attack-butt")
+               (set! melee-anim (the art-joint-anim (-> ag data i))))
+              ((string= name "jakb-gun-attack-butt-end")
+               (set! melee-end (the art-joint-anim (-> ag data i))))
+              ((string= name "scatter-full-spin")
+               (set! spin-anim (the art-joint-anim (-> ag data i))))
+              ((string= name "jakb-gun-attack-from-stance-end")
+               (set! spin-end (the art-joint-anim (-> ag data i))))
+              ((string= name "jakb-gun-flop-down")
+               (set! flop-anim (the art-joint-anim (-> ag data i))))
+              ((string= name "jakb-gun-flop-down-loop")
+               (set! flop-loop (the art-joint-anim (-> ag data i))))
+              ((string= name "jakb-gun-flop-down-land")
+               (set! flop-land (the art-joint-anim (-> ag data i)))))))
+
+        (set! *scatter-pump-active* #f)
+        (set! *scatter-pump-group* ag)
+        (set! *scatter-pump-anim* fire-anim)
+        (set! *scatter-pump-walk* walk-anim)
+        (set! *scatter-pump-run* run-anim)
+        (set! *scatter-pump-idle* idle-anim)
+
+        (when (not *scatter-pump-control*)
+          (set! *scatter-pump-control*
+            (new 'global 'joint-control 1)))
+
+        (when (or (not (-> self skel prebind-function))
+                  (= (-> self skel prebind-function)
+                     scatter-pump-prebind))
+          (set! (-> self skel prebind-function)
+            scatter-pump-prebind))
+
+        (ja :group! draw-anim :num! (seek!) :frame-num 0.0)
+        (format #t "GUNCOMBAT: DRAW~%")
+
+        (loop
+          (let ((airborne
+                  (not (logtest? (-> self control status)
+                                 (cshape-moving-flags onsurf)))))
+
+            (set-vector! planar-velocity
+              (-> self control transv x)
+              0.0
+              (-> self control transv z)
+              1.0)
+
+            (set! locomotion-speed
+              (vector-length planar-velocity))
+
+            (set-vector! planar-velocity
+              (- (-> self root trans x) previous-x)
+              0.0
+              (- (-> self root trans z) previous-z)
+              1.0)
+
+            (set! locomotion-speed
+              (fmax locomotion-speed
+                (/ (vector-length planar-velocity)
+                   (fmax 0.001 (seconds-per-frame)))))
+
+            (set! previous-x (-> self root trans x))
+            (set! previous-z (-> self root trans z))
+
+            (set! moving-now
+              (or (> locomotion-speed 512.0)
+                  (> (-> self control pad-magnitude) 0.12)
+                  (move-legs?)))
+
+            (set! airborne-time
+              (if airborne
+                  (+ airborne-time (seconds-per-frame))
+                  0.0))
+
+            (set! visual-airborne
+              (and airborne
+                   (or *scatter-gun-jump-active*
+                       (> airborne-time 0.18))))
+
+            (when (not (cpad-hold? (-> self control cpad number) r1))
+              (set! fire-armed #t))
+
+            (when *scatter-pump-active*
+              (set! *scatter-pump-frame*
+                (+ *scatter-pump-frame*
+                   (* 60.0 (seconds-per-frame))))
+
+              (when (or (!= action 'ready)
+                        (>= *scatter-pump-frame*
+                            (the float
+                              (- (-> fire-anim data 0 length) 1))))
+                (set! *scatter-pump-active* #f)))
+
+            (set! move-fire-cooldown
+              (fmax 0.0
+                (- move-fire-cooldown
+                   (seconds-per-frame))))
+
+            (when (and (= action 'ready)
+                       moving-now
+                       (not airborne)
+                       fire-armed
+                       (<= move-fire-cooldown 0.0)
+                       (cpad-pressed? (-> self control cpad number) r1)
+                       (not (cpad-pressed? (-> self control cpad number) square))
+                       (not (cpad-pressed? (-> self control cpad number) circle))
+                       (not (cpad-pressed? (-> self control cpad number) up)))
+
+              (set! fire-armed #f)
+              (set! move-fire-cooldown
+                (fmax 0.35
+                  (/ (the float
+                       (-> fire-anim data 0 length))
+                     60.0)))
+
+              (set! *scatter-pump-active* #t)
+              (set! *scatter-pump-reported* #f)
+              (set! *scatter-pump-frame* 0.0)
+              (target-scatter-spawn-test)
+              (format #t "GUNFIRE: MOVING SHOT~%"))
+
+            (cond
+              ((= action 'draw)
+               (if (ja-done? 0)
+                   (set! action 'ready)
+                   (ja :num! (seek!))))
+
+              ((= action 'holster)
+               (if (ja-done? 0)
+                   (go target-stance)
+                   (ja :num! (seek! 0.0))))
+
+              ((= action 'fire)
+               (if (or (ja-done? 0)
+                       (and moving-now (not airborne)))
+                   (set! action 'ready)
+                   (ja :num! (seek!))))
+
+              ((= action 'melee)
+               (if (ja-done? 0)
+                   (begin
+                     (target-danger-set! 'harmless #f)
+                     (set! action 'recovery)
+                     (ja :group! melee-end :num! (seek!) :frame-num 0.0))
+                   (ja :num! (seek!))))
+
+              ((= action 'spin)
+               (if (ja-done? 0)
+                   (begin
+                     (target-danger-set! 'harmless #f)
+                     (set! action 'recovery)
+                     (ja :group! spin-end :num! (seek!) :frame-num 0.0))
+                   (ja :num! (seek! max 1.45))))
+
+              ((= action 'recovery)
+               (if (or (ja-done? 0)
+                       (and (not airborne)
+                            moving-now
+                            (> (ja-frame-num 0) 3.0)))
+                   (set! action 'ready)
+                   (ja :num! (seek!))))
+
+              ((= action 'headbash-windup)
+               (cond
+                 ((or (ja-done? 0) (not airborne))
+                  (target-danger-set! 'flop-down #f)
+
+                  (vector+float*!
+                    (-> self control transv)
+                    (-> self control transv)
+                    (-> self control dynam gravity-normal)
+                    (- -81920.0
+                       (vector-dot
+                         (-> self control dynam gravity-normal)
+                         (-> self control transv))))
+
+                  (set! action 'headbash)
+                  (ja :group! flop-loop
+                      :num! (seek! max 1.0)
+                      :frame-num max)
+
+                  (format #t "GUNCOMBAT: DIVE~%"))
+                 (else
+                  (ja :num! (seek! max 1.35)))))
+
+              ((= action 'headbash)
+               (cond
+                 ((not airborne)
+                  (target-danger-set! 'harmless #f)
+
+                  (vector+float*!
+                    (-> self control transv)
+                    (-> self control transv)
+                    (-> self control dynam gravity-normal)
+                    (- 86016.0
+                       (vector-dot
+                         (-> self control dynam gravity-normal)
+                         (-> self control transv))))
+
+                  (logclear! (-> self control status)
+                             (cshape-moving-flags onsurf onground tsurf))
+
+                  (set! (-> self control mod-surface) *jump-mods*)
+                  (set! action 'headbash-land)
+                  (ja :group! flop-land :num! (seek!) :frame-num 0.0)
+                  (format #t "GUNCOMBAT: IMPACT REBOUND~%"))
+                 ((= (ja-group) flop-loop)
+                  (ja :group! flop-loop
+                      :num! (seek! max 1.0)
+                      :frame-num max))
+                 ((ja-done? 0)
+                  (ja :group! flop-loop :num! (seek! max 1.0) :frame-num max))
+                 (else
+                  (ja :num! (seek!)))))
+
+              ((= action 'headbash-land)
+               (cond
+                 ((and (ja-done? 0) (not airborne))
+                  (target-danger-set! 'harmless #f)
+                  (set! action 'recovery)
+                  (ja :group! land-anim :num! (seek!) :frame-num 0.0)
+                  (format #t "GUNCOMBAT: FINAL LANDING~%"))
+                 ((not (ja-done? 0))
+                  (ja :num! (seek!)))))
+
+              (else
+               (cond
+                 ((and (not airborne)
+                       (cpad-pressed? (-> self control cpad number) up))
+                  (set! action 'holster)
+                  (ja :group! draw-anim
+                      :num! (seek! 0.0) :frame-num max)
+                  (format #t "GUNCOMBAT: HOLSTER~%"))
+
+                 ((and airborne
+                       (cpad-pressed? (-> self control cpad number) square))
+
+                  (set! *scatter-gun-jump-active* #f)
+                  (set! *scatter-gun-restart-jump-anim* #f)
+
+                  (target-start-attack)
+                  (target-danger-set! 'harmless #f)
+
+                  (set! (-> self control mod-surface) *jump-mods*)
+
+                  (set-forward-vel (the-as float 12288.0))
+
+                  (vector+float*!
+                    (-> self control transv)
+                    (-> self control transv)
+                    (-> self control dynam gravity-normal)
+                    (- 28672.0
+                       (vector-dot
+                         (-> self control dynam gravity-normal)
+                         (-> self control transv))))
+
+                  (set! action 'headbash-windup)
+                  (ja :group! flop-anim
+                      :num! (seek! max 1.35)
+                      :frame-num 0.0)
+
+                  (format #t "GUNCOMBAT: POUNCE~%"))
+
+                 ((and (not airborne)
+                       (cpad-pressed? (-> self control cpad number) square))
+                  (target-start-attack)
+                  (target-danger-set! 'punch #f)
+                  (set-forward-vel (the-as float 49152.0))
+                  (set! action 'melee)
+                  (ja :group! melee-anim :num! (seek!) :frame-num 0.0)
+                  (format #t "GUNCOMBAT: MELEE~%"))
+
+                 ((cpad-pressed? (-> self control cpad number) circle)
+                  (target-start-attack)
+                  (target-danger-set! (if airborne 'spin-air 'spin) #f)
+                  (set! action 'spin)
+                  (ja :group! spin-anim :num! (seek! max 1.45) :frame-num 0.0)
+                  (format #t "GUNCOMBAT: SPIN~%"))
+
+                 ((and fire-armed
+                       (<= move-fire-cooldown 0.0)
+                       (cpad-pressed? (-> self control cpad number) r1))
+                  (set! fire-armed #f)
+                  (set! action 'fire)
+                  (ja :group! fire-anim :num! (seek!) :frame-num 0.0)
+                  (target-scatter-spawn-test)
+                  (format #t "GUNCOMBAT: FIRE~%"))
+
+                 (visual-airborne
+                  (cond
+                    ((or *scatter-gun-restart-jump-anim*
+                         (!= (ja-group) jump-anim))
+                     (set! *scatter-gun-restart-jump-anim* #f)
+                     (ja-channel-push! 1 (seconds 0.06))
+                     (ja :group! jump-anim :num! (seek!) :frame-num 0.0))
+                    ((not (ja-done? 0))
+                     (ja :num! (seek!)))))
+
+                 ((and was-airborne (not moving-now))
+                  (set! action 'recovery)
+                  (ja :group! land-anim :num! (seek!) :frame-num 0.0))
+
+                 (else
+                  (let* ((speed locomotion-speed)
+                           (next-anim
+                             (cond
+                               ((not moving-now) idle-anim)
+                               ((> speed 26624.0) run-anim)
+                               (else walk-anim)))
+                           (stride-rate
+                             (fmax 0.25
+                               (fmin 1.4
+                                 (/ speed
+                                   (if (= next-anim run-anim)
+                                       32768.0
+                                       12288.0))))))
+                    (cond
+                      ((!= (ja-group) next-anim)
+                       (ja-channel-push! 1 (seconds 0.10))
+                       (if (= next-anim idle-anim)
+                           (ja :group! next-anim
+                               :num! (identity 0.0)
+                               :frame-num 0.0)
+                           (ja :group! next-anim
+                               :num! (loop! stride-rate)
+                               :frame-num 0.0)))
+                      ((!= next-anim idle-anim)
+                       (ja :num! (loop! stride-rate)))))))))
+
+            (set! trace-count (+ trace-count 1))
+
+            (when (>= trace-count 10)
+              (set! trace-count 0)
+              (format #t
+                "GUNMOVE: action=~A anim=~A speed=~F moving=~A air=~A frame=~F~%"
+                action
+                (-> (ja-group) name)
+                (/ locomotion-speed 4096.0)
+                moving-now
+                airborne
+                (ja-frame-num 0)))
+
+            (set! was-airborne visual-airborne))
+
+          (suspend))))
+  :post target-gun-post)
 (defstate target-stance (target)
   :event target-standard-event-handler
   :enter
@@ -253,7 +982,7 @@
   :trans
     (behavior ()
       ((-> self state-hook))
-      (if (recently-pressed? r1) (go target-gun-stance))
+      (when (recently-pressed? up) (format #t "GUNTRACE 0: Equip pressed~%") (go target-gun-stance))
       (if (logtest? (-> self water flag) (water-flag wading)) (go target-wade-stance))
       (when (= (-> self control ground-pat material) (pat-material ice))
         (set! (-> self control bend-target) 0.0)
@@ -407,7 +1136,7 @@
   :trans
     (behavior ()
       ((-> self state-hook))
-      (if (recently-pressed? r1) (go target-gun-stance))
+      (when (recently-pressed? up) (format #t "GUNTRACE 0: Equip pressed~%") (go target-gun-stance))
       (when (= (-> self control ground-pat material) (pat-material ice))
         (target-effect-exit)
         (remove-exit)

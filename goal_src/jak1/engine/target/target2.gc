@@ -8,6 +8,87 @@
 
 ;; DECOMP BEGINS
 
+
+;; Scatter Gun projectile test
+(define *scatter-wave-sg*
+  (new 'static
+       'skeleton-group
+       :bounds
+       (new 'static 'vector :w 16384.0)
+       :lod-dist
+       (new 'static 'array float 4 4095996000.0 0.0 0.0 0.0)))
+
+(defbehavior target-scatter-spawn-test target ()
+  (let* ((direction
+           (vector-z-quaternion!
+             (new 'stack-no-clear 'vector)
+             (-> self control quat)))
+         (origin
+           (vector<-cspace!
+             (new 'stack-no-clear 'vector)
+             (-> self node-list data 46))))
+
+    (set! (-> direction y) 0.0)
+    (vector-normalize! direction 1.0)
+
+    (vector+float*! origin origin direction 2048.0)
+
+    ;; Spawn one animated visual effect per shot.
+    (when (art-group-get-by-name
+            (-> *level* level-default)
+            "scatter-wave-test")
+
+      (set! (-> *scatter-wave-sg* art-group-name)
+            "scatter-wave-test")
+      (set! (-> *scatter-wave-sg* jgeo) 0)
+      (set! (-> *scatter-wave-sg* janim) 2)
+      (set! (-> *scatter-wave-sg* mgeo 0) 1)
+
+      (let ((wave-ptr
+              (manipy-spawn origin #f *scatter-wave-sg* #f
+                            :to self)))
+
+        (when wave-ptr
+          (let ((wave
+                  (the-as manipy (ppointer->process wave-ptr))))
+
+            (quaternion-copy! (-> wave root quat)
+                              (-> self control quat))
+
+            (set-vector! (-> wave root scale)
+                         0.25 0.25 0.25 1.0)
+
+            (send-event wave 'anim-mode 'play1)
+
+            (format #t "SCATTERWAVE: Visual spawned~%")))))
+
+    (dotimes (i 5)
+      (let ((spread (new-stack-vector0))
+            (angle (* (the float (- i 2)) 0.1339745)))
+
+        (set! (-> spread x)
+              (+ (-> direction x) (* (-> direction z) angle)))
+
+        (set! (-> spread y) 0.0)
+
+        (set! (-> spread z)
+              (- (-> direction z) (* (-> direction x) angle)))
+
+        (vector-normalize! spread
+                           (-> *TARGET-bank* yellow-projectile-speed))
+
+        (process-spawn projectile-yellow
+                       :init projectile-init-by-other
+                       (-> self entity)
+                       origin
+                       spread
+                       4104
+                       #f
+                       :to self)))
+
+    (format #t "GUNFIRE: Five-projectile spread requested~%"))
+  (none))
+
 (defstate target-load-wait (target)
   :event
     (behavior ((proc process) (argc int) (message symbol) (block event-message-block))

@@ -268,6 +268,28 @@ if (model.nodes.at(joint_node_idx).name == "align") {
     out.new_model.effects.push_back(envmap_eff);
   }
 
+  // Custom scatter effect: additive energy rendering.
+  if (name == "scatter-wave-test-lod0" ||
+      name == "scatter-wave-test") {
+
+    for (auto& effect : out.new_model.effects) {
+      for (auto& draw : effect.all_draws) {
+        draw.mode.enable_ab();
+        draw.mode.set_alpha_blend(
+            DrawMode::AlphaBlend::SRC_0_SRC_DST);
+        draw.mode.set_depth_write_enable(false);
+      }
+    }
+
+    for (auto& color : out.new_colors) {
+      color[1] = static_cast<u8>(color[1] * 0.30f);
+      color[2] = static_cast<u8>(color[2] * 0.18f);
+      color[3] = static_cast<u8>(color[3] * 0.70f);
+    }
+
+    lg::info("SCATTERWAVE: Additive red tint enabled");
+  }
+
   for (auto& effect : out.new_model.effects) {
     out.new_model.max_draws += effect.all_draws.size();
   }

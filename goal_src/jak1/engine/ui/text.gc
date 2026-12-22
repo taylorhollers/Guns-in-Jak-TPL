@@ -69,6 +69,15 @@
 
 ;; og:preserve-this extracted implementation out so that callers of `lookup-text!` were uneffected
 ;; this implementation is different from the original (has fallback text lookup)
+
+(define *scatter-last-missing-text-id* (the-as int -1))
+
+(defun scatter-report-missing-text ((id text-id))
+  (when (!= *scatter-last-missing-text-id* (the-as int id))
+    (set! *scatter-last-missing-text-id* (the-as int id))
+    (format #t "TEXTMISS: ~D~%" (the-as int id)))
+  (string-format "UNKNOWN ID ~D" id))
+
 (define-extern lookup-text-impl! (function game-text-info text-id symbol symbol string))
 (defun lookup-text-impl! ((this game-text-info) (arg0 text-id) (arg1 symbol) (fallback-call? symbol))
   ;; binary search for it
@@ -103,9 +112,9 @@
             (if (and *fallback-text-lookup?* (not fallback-call?))
               (aif (lookup-text-impl! *fallback-text* arg0 #t #t)
                   it
-                  (string-format "UNKNOWN ID ~D" arg0))
-              (string-format "UNKNOWN ID ~D" arg0))
-            (string-format "UNKNOWN ID ~D" arg0)))))
+                  (scatter-report-missing-text arg0))
+              (scatter-report-missing-text arg0))
+            (scatter-report-missing-text arg0)))))
       (else
        (-> this data v1-2 text) ;; found it!
        ))))

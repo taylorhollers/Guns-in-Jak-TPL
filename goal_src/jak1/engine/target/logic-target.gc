@@ -967,8 +967,149 @@
   (target-powerup-process)
   (none))
 
+(define *scatter-gun-post-trace* #t)
+
+
+(define *scatter-meter-ground-y* 0.0)
+(define *scatter-meter-peak-y* 0.0)
+(define *scatter-meter-airborne* #f)
+
+(defbehavior scatter-measure-jump target ((mode symbol))
+  (let ((y (-> self control trans y)))
+    (cond
+      ((logtest? (-> self control status)
+                 (cshape-moving-flags onsurf))
+       (when *scatter-meter-airborne*
+         (format #t "JUMPMETER ~A: ~F meters~%"
+           mode
+           (/ (- *scatter-meter-peak-y*
+                 *scatter-meter-ground-y*) 4096.0)))
+       (set! *scatter-meter-airborne* #f)
+       (set! *scatter-meter-ground-y* y)
+       (set! *scatter-meter-peak-y* y))
+
+      (else
+       (set! *scatter-meter-airborne* #t)
+       (set! *scatter-meter-peak-y*
+             (fmax *scatter-meter-peak-y* y)))))
+  (none))
+
+(defbehavior target-gun-post target ()
+  (let ((gp-0 (the int (-> *display* time-ratio))))
+    (set-time-ratios *display* 1.0)
+    (countdown (s5-0 gp-0)
+      (set! (-> self control remaining-ctrl-iterations) s5-0)
+      (when *scatter-gun-post-trace* (format #t "GUNPOST 1: Flag setup~%"))
+  (flag-setup)
+      (if (< (-> self control force-turn-to-strength) 0.0)
+        (set! (-> self control force-turn-to-strength) (- 1.0 (-> self control cpad stick0-speed))))
+      (when *scatter-gun-post-trace* (format #t "GUNPOST 2: Movement conversions~%"))
+  (build-conversions (-> self control transv))
+      (do-rotations1)
+      (let ((s4-0 (new-stack-vector0)))
+        (when *scatter-gun-post-trace* (format #t "GUNPOST 3: Reading controller~%"))
+  (read-pad s4-0)
+        (let ((f30-0 (-> self control pad-magnitude)))
+          (if (and (< 0.0 f30-0)
+                   (< 0.3 (-> self control pad-magnitude))
+                   (< (vector-dot (-> self control pad-xz-dir) (-> self control last-pad-xz-dir)) 0.2)
+                   (< f30-0 0.7))
+            (set! f30-0 0.0))
+          (when (!= (-> self control force-turn-to-strength) 0.0)
+            (let ((f0-12 (fmin 1.0 (-> self control force-turn-to-strength))))
+              (set! (-> self control force-turn-to-strength) f0-12)
+              (let ((a1-2 (vector-float*! (new 'stack-no-clear 'vector) (if (= f30-0 0.0) *zero-vector* s4-0) f30-0))
+                    (a2-1 (vector-float*! (new 'stack-no-clear 'vector)
+                                          (-> self control force-turn-to-direction)
+                                          (-> self control force-turn-to-speed))))
+                (vector-lerp! s4-0 a1-2 a2-1 f0-12)))
+            (set! f30-0 (vector-length s4-0))
+            (vector-normalize! s4-0 1.0))
+          (turn-to-vector s4-0 f30-0)))
+      (when *scatter-gun-post-trace* (format #t "GUNPOST 4: Applying thrust~%"))
+  (add-thrust)
+      (add-gravity)
+      (do-rotations2)
+      (reverse-conversions (-> self control transv))
+
+      ;; Maintain downward momentum during headbash.
+      (when (= (-> self control danger-mode) 'flop-down)
+        (let* ((normal (-> self control dynam gravity-normal))
+               (velocity (-> self control transv))
+               (vertical (vector-dot normal velocity)))
+          (when (> vertical -81920.0)
+            (vector+float*!
+              velocity
+              velocity
+              normal
+              (- -81920.0 vertical)))))
+
+
+      ;; Preserve attack momentum before collision integration.
+      (cond
+        ((= (-> self control danger-mode) 'punch)
+         (let* ((normal (-> self control dynam gravity-normal))
+                (velocity (-> self control transv))
+                (vertical (vector-dot normal velocity))
+                (forward
+                  (vector-z-quaternion!
+                    (new 'stack-no-clear 'vector)
+                    (-> self control quat))))
+
+           (vector+float*! forward forward normal
+                           (- 0.0 (vector-dot forward normal)))
+           (vector-normalize! forward 1.0)
+
+           (vector-float*! velocity forward 49152.0)
+           (vector+float*! velocity velocity normal vertical)))
+
+        ;; Reduce falling speed during the airborne spin.
+        ((= (-> self control danger-mode) 'spin-air)
+         (let* ((normal (-> self control dynam gravity-normal))
+                (velocity (-> self control transv))
+                (vertical (vector-dot normal velocity)))
+
+           (when (< vertical -4096.0)
+             (vector+float*! velocity velocity normal
+                             (- -4096.0 vertical))))))
+      (if *debug-segment*
+        (add-frame (-> *display* frames (-> *display* on-screen) frame profile-bar 0)
+                   'draw
+                   (new 'static 'rgba :r #x40 :b #x40 :a #x80)))
+      (set! (-> self control reaction) target-collision-reaction)
+      (when *scatter-gun-post-trace* (format #t "GUNPOST 5: Collision~%"))
+  (fill-cache-integrate-and-collide! (-> self control) (-> self control transv) (-> self control root-prim collide-with))
+      (if (logtest? (-> self control root-prim prim-core action) (collide-action edgegrab-possible))
+        (find-edge-grabs! *target* *collide-cache*))
+      (if *debug-segment*
+        (add-frame (-> *display* frames (-> *display* on-screen) frame profile-bar 0)
+                   'draw
+                   (new 'static 'rgba :r #x80 :g #x60 :b #x40 :a #x80)))
+      (bend-gravity)
+      (when *scatter-gun-post-trace* (format #t "GUNPOST 6: Post flags~%"))
+  (post-flag-setup))
+    (set-time-ratios *display* (the float gp-0)))
+  (if *debug-segment*
+    (add-frame (-> *display* frames (-> *display* on-screen) frame profile-bar 0)
+               'draw
+               (new 'static 'rgba :r #x40 :b #x40 :a #x80)))
+  (when *scatter-gun-post-trace* (format #t "GUNPOST 7: Animation evaluation~%"))
+  (ja-post)
+  (scatter-measure-jump 'gun)
+  (target-calc-camera-pos)
+  (if *debug-segment*
+    (add-frame (-> *display* frames (-> *display* on-screen) frame profile-bar 0) 'draw (new 'static 'rgba :r #x80 :a #x80)))
+
+  
+  (when *scatter-gun-post-trace*
+    (format #t "GUNPOST 8: Frame completed~%"))
+  (set! *scatter-gun-post-trace* #f)
+  (none))
+
+
 (defbehavior target-post target ()
   (target-real-post)
+  (scatter-measure-jump 'normal)
   (none))
 
 (defbehavior target-swim-post target ()

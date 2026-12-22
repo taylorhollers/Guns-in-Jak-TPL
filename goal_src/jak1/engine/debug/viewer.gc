@@ -102,6 +102,8 @@
       (set! gp-0 (&-> gp-0 1))))
   (clear viewer-string))
 
+(define *gun-viewer-animation-index* 3)
+
 (defbehavior init-viewer viewer ((arg0 string))
   (let ((s2-0 (load-to-heap-by-name (-> (if (-> self entity) (-> self entity extra level) (-> *level* level-default)) art-group)
                                     arg0
@@ -124,6 +126,13 @@
            (set! s5-0 s1-0)))
         (if (and s4-0 s3-0 s5-0) (goto cfg-34))))
     (label cfg-34)
+(when (and s2-0 (string= arg0 "scatter-wave-test"))
+  (set! s3-0 0)
+  (set! s4-0 1)
+  (set! s5-0 2)
+  (format #t "CONEVIEW: Skeleton 0, Mesh 1, Animation 2~%"))
+(when (string= arg0 "eichar-gun-test")
+  (set! s5-0 *gun-viewer-animation-index*))
 (when (string= arg0 "gun")
   (set! s5-0 4))
 (when (string= arg0 "eichar-board+0")
@@ -137,6 +146,9 @@
          (set! (-> a1-3 janim) s5-0)
          (set! (-> a1-3 mgeo 0) s4-0)
          (initialize-skeleton self a1-3 '()))
+       (when (string= arg0 "scatter-wave-test")
+         (set-vector! (-> self root scale) 0.1 0.1 0.1 1.0)
+         (format #t "CONEVIEW: Initialized at 10 percent scale~%"))
        (set! (-> self align) (new 'process 'align-control self))
        (go viewer-process))
       (else (go process-drawable-art-error arg0)))))
