@@ -300,6 +300,7 @@
 (define *scatter-gun-restart-jump-anim* #f)
 
 
+(define *scatter-pump-owner* (the-as process-drawable #f))
 (define *scatter-pump-active* #f)
 (define *scatter-pump-reported* #f)
 (define *scatter-pump-frame* 0.0)
@@ -366,7 +367,7 @@
   (when (and *scatter-pump-active*
              *scatter-pump-anim*
              *scatter-pump-control*
-             (= (-> obj draw art-group) *scatter-pump-group*)
+             (= obj *scatter-pump-owner*)
              (> count 2)
              (<= count 80)
              (or
@@ -640,6 +641,7 @@
                (set! flop-land (the art-joint-anim (-> ag data i)))))))
 
         (set! *scatter-pump-active* #f)
+        (set! *scatter-pump-owner* (the-as process-drawable self))
         (set! *scatter-pump-group* ag)
         (set! *scatter-pump-anim* fire-anim)
         (set! *scatter-pump-walk* walk-anim)
@@ -956,14 +958,7 @@
 
             (when (>= trace-count 10)
               (set! trace-count 0)
-              (format #t
-                "GUNMOVE: action=~A anim=~A speed=~F moving=~A air=~A frame=~F~%"
-                action
-                (-> (ja-group) name)
-                (/ locomotion-speed 4096.0)
-                moving-now
-                airborne
-                (ja-frame-num 0)))
+              (none))
 
             (set! was-airborne visual-airborne))
 
