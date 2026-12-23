@@ -517,7 +517,11 @@
                (level-hint-spawn (text-id firecanyon-crate-darkeco2) "sksp0082" (the-as entity #f) *entity-pool* (game-task none))
                (level-hint-spawn (text-id firecanyon-crate-darkeco1) "sksp0081" (the-as entity #f) *entity-pool* (game-task none)))))
           (go-virtual die #f (the-as int s5-0)))
-         (else (send-event arg0 'get-attack-count 1) (go-virtual die #f (the-as int s5-0))))))
+         (else
+           (format #t "CRATEHIT 1: Attack received~%")
+           (send-event arg0 'get-attack-count 1)
+           (format #t "CRATEHIT 2: Attack count returned~%")
+           (go-virtual die #f (the-as int s5-0))))))
     (('touch)
      (case (-> self defense)
        (('darkeco) (send-event arg0 'attack (-> arg3 param 0) (static-attack-info ((mode 'darkeco)))) (go-virtual die #f 0))))
@@ -737,7 +741,9 @@
             (set! (-> self entity extra perm task) (game-task complete)))))
       (clear-collide-with-as (-> self root))
       (logior! (-> self draw status) (draw-status hidden))
+      (format #t "CRATEHIT 3: Releasing pickup~%")
       (drop-pickup (-> self fact) #t self (the-as fact-info #f) 0)
+      (format #t "CRATEHIT 4: Pickup released~%")
       (set! (-> self child-count) (+ (process-count self) -1))
       (process-entity-status! self (entity-perm-status bit-4) #t)
       (let ((v1-21 (-> self entity extra perm)))
@@ -927,6 +933,10 @@
 
 (defstate wait (crate-buzzer)
   :virtual #t
+  :event
+    (behavior ((proc process) (argc int)
+               (message symbol) (block event-message-block))
+      (crate-standard-event-handler proc argc message block))
   :trans
     (behavior ()
       (when (and (and *target* (>= 327680.0 (vector-vector-distance (-> self root trans) (-> *target* control trans))))

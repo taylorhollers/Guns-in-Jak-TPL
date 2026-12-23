@@ -301,6 +301,7 @@
 
 
 (define *scatter-pump-owner* (the-as process-drawable #f))
+(define *scatter-ammo* 25)
 (define *scatter-pump-active* #f)
 (define *scatter-pump-reported* #f)
 (define *scatter-pump-frame* 0.0)
@@ -489,7 +490,13 @@
                   (the-as uint (-> self control target-attack-id)))
             (set! (-> attack-event param 3)
                   (the-as uint (-> self control attack-count)))
-            (send-event-function proc attack-event))
+            (begin
+               (format #t "GUNHIT 1: Receiver=~A~%"
+                 (if proc (-> proc type) #f))
+               (set! *scatter-gun-post-trace* #t)
+               (let ((result (send-event-function proc attack-event)))
+                 (format #t "GUNHIT 2: Attack returned~%")
+                 result)))
 
           (target-standard-event-handler proc argc message block)))
   :enter
@@ -727,6 +734,7 @@
                        moving-now
                        (not airborne)
                        fire-armed
+                       (> *scatter-ammo* 0)
                        (<= move-fire-cooldown 0.0)
                        (cpad-pressed? (-> self control cpad number) r1)
                        (not (cpad-pressed? (-> self control cpad number) square))
@@ -905,6 +913,7 @@
                   (format #t "GUNCOMBAT: SPIN~%"))
 
                  ((and fire-armed
+                       (> *scatter-ammo* 0)
                        (<= move-fire-cooldown 0.0)
                        (cpad-pressed? (-> self control cpad number) r1))
                   (set! fire-armed #f)

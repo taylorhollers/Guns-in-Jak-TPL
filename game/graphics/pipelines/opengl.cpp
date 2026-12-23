@@ -1,3 +1,6 @@
+#include "game/graphics/scatter_hud_state.h"
+#include <algorithm>
+#include <cstdio>
 /*!
  * @file opengl.cpp
  * Lower-level OpenGL interface. No actual rendering is performed here!
@@ -151,6 +154,8 @@ static void gl_exit() {
   gl_inited = false;
 }
 
+static ImFont* scatter_hud_font = nullptr;
+
 static void init_imgui(SDL_Window* window,
                        SDL_GLContext gl_context,
                        const std::string& glsl_version) {
@@ -174,6 +179,17 @@ static void init_imgui(SDL_Window* window,
 
   ImGui::applyFontStyle();
 
+#ifdef _WIN32
+  if (std::filesystem::exists("C:/Windows/Fonts/arialbd.ttf")) {
+    if (io.Fonts->Fonts.empty()) {
+      io.Fonts->AddFontDefault();
+    }
+    scatter_hud_font = io.Fonts->AddFontFromFileTTF(
+        "C:/Windows/Fonts/arialbd.ttf", 64.0f);
+  }
+#endif
+
+
   // set up to get inputs for this window
   ImGui_ImplSDL3_InitForOpenGL(window, gl_context);
 
@@ -184,6 +200,194 @@ static void init_imgui(SDL_Window* window,
 
   // set up the renderer
   ImGui_ImplOpenGL3_Init(glsl_version.c_str());
+}
+
+
+static void draw_scatter_hud_overlay() {
+  int ammo = scatter_hud::ammo.load();
+
+  if (ammo < 0 ||
+      scatter_hud::now_ms() -
+          scatter_hud::last_update.load() > 500) {
+    return;
+  }
+
+  static GLuint texture = 0;
+  static int image_w = 0;
+  static int image_h = 0;
+  static bool attempted = false;
+
+  if (!attempted) {
+    attempted = true;
+
+    auto path = file_util::get_jak_project_dir() /
+        "custom_assets/jak1/hud/hud-gun-red-01.png";
+
+    auto* pixels = stbi_load(
+        path.string().c_str(),
+        &image_w, &image_h, nullptr, STBI_rgb_alpha);
+
+    if (pixels) {
+      int max_alpha = 0;
+
+      for (int i = 0; i < image_w * image_h; ++i) {
+        max_alpha = std::max(
+            max_alpha, int(pixels[i * 4 + 3]));
+      }
+
+      // Improve HUD contrast while preserving bright highlights.
+      int max_red = 1;
+
+      for (int i = 0; i < image_w * image_h; ++i) {
+        if (pixels[i * 4 + 3] > 0) {
+          max_red = std::max(
+              max_red, int(pixels[i * 4]));
+        }
+      }
+
+      for (int i = 0; i < image_w * image_h; ++i) {
+        auto* px = pixels + i * 4;
+
+        if (px[3] == 0) {
+          continue;
+        }
+
+        float strength = std::min(
+            float(px[0]) / float(max_red),
+            float(px[3]) / float(std::max(1, max_alpha)));
+
+        float highlight = std::clamp(
+            (strength - 0.45f) / 0.40f,
+            0.0f, 1.0f);
+
+        float shade = 0.52f + highlight * 0.48f;
+
+        px[0] = static_cast<unsigned char>(px[0] * shade);
+        px[1] = static_cast<unsigned char>(px[1] * shade);
+        px[2] = static_cast<unsigned char>(px[2] * shade);
+      }
+
+      float alpha_gain =
+          max_alpha <= 128 ? 2.65f : 2.0f;
+
+      for (int i = 0; i < image_w * image_h; ++i) {
+        int a = pixels[i * 4 + 3];
+
+        pixels[i * 4 + 3] =
+            static_cast<unsigned char>(
+                std::clamp(
+                    int((a * alpha_gain - 128.0f)
+                        * 1.12f + 128.0f),
+                    0, 255));
+      }
+
+      GLint previous = 0;
+      glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
+
+      glGenTextures(1, &texture);
+      glBindTexture(GL_TEXTURE_2D, texture);
+      glTexParameteri(GL_TEXTURE_2D,
+                     GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+      glTexParameteri(GL_TEXTURE_2D,
+                     GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+      glTexParameteri(GL_TEXTURE_2D,
+                     GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+      glTexParameteri(GL_TEXTURE_2D,
+                     GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+      glTexImage2D(
+          GL_TEXTURE_2D, 0, GL_RGBA,
+          image_w, image_h, 0,
+          GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+
+      glBindTexture(GL_TEXTURE_2D, previous);
+      stbi_image_free(pixels);
+    }
+  }
+
+
+  ImVec2 screen = ImGui::GetIO().DisplaySize;
+
+  float width = screen.y * 0.28f;
+  float height = width * 0.40f;
+
+  if (texture && image_w > 0 && image_h > 0) {
+    height = width * float(image_h) / float(image_w);
+  }
+
+  float x = screen.x - width - screen.y * 0.080f;
+  float y = screen.y * 0.073f;
+
+  auto* draw = ImGui::GetForegroundDrawList();
+
+  if (texture) {
+    draw->AddImage(
+        (ImTextureID)(intptr_t)texture,
+        ImVec2(x, y),
+        ImVec2(x + width, y + height));
+  } else {
+    draw->AddRectFilled(
+        ImVec2(x, y),
+        ImVec2(x + width, y + height),
+        IM_COL32(60, 10, 15, 240), 5.0f);
+  }
+
+  char text[32];
+  std::snprintf(text, sizeof(text), "%d/25", ammo);
+
+  auto* font = scatter_hud_font
+      ? scatter_hud_font
+      : ImGui::GetFont();
+
+  float font_size = width * 0.18f;
+
+  auto size = font->CalcTextSizeA(
+      font_size, 10000.0f, 0.0f, text);
+
+  ImVec2 pos(
+      x + (width - size.x) * 0.5f,
+      y + height * 0.42f - size.y * 0.5f);
+
+  draw->AddText(
+      font, font_size,
+      ImVec2(pos.x + 1.5f, pos.y + 1.5f),
+      IM_COL32(0, 0, 0, 120), text);
+
+  draw->AddText(
+      font, font_size, pos,
+      IM_COL32(255, 255, 255, 255), text);
+
+  // Five-segment vertical ammunition indicator
+  float bar_width = width * 0.12f;
+  float bar_height = screen.y * 0.007f;
+  float gap = screen.y * 0.004f;
+
+  float bx = x + (width - bar_width) * 0.5f;
+  float by = y + height - screen.y * 0.008f;
+
+  float remaining =
+      std::clamp(float(ammo) / 25.0f, 0.0f, 1.0f);
+
+  for (int i = 0; i < 5; ++i) {
+    float yy = by + i * (bar_height + gap);
+
+    draw->AddRectFilled(
+        ImVec2(bx, yy),
+        ImVec2(bx + bar_width, yy + bar_height),
+        IM_COL32(65, 52, 52, 235), 1.0f);
+
+    float fill = std::clamp(
+        remaining * 5.0f - float(4 - i),
+        0.0f, 1.0f);
+
+    if (fill > 0.0f) {
+      draw->AddRectFilled(
+          ImVec2(bx, yy),
+          ImVec2(bx + bar_width * fill,
+                 yy + bar_height),
+          IM_COL32(225, 25, 30, 255), 1.0f);
+    }
+  }
 }
 
 static std::shared_ptr<GfxDisplay> gl_make_display(int width,
@@ -676,6 +880,7 @@ void GLDisplay::render() {
   }
   {
     auto p = scoped_prof("imgui-render");
+    draw_scatter_hud_overlay();
     ImGui::Render();
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
   }

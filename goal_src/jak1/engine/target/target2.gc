@@ -19,6 +19,8 @@
        (new 'static 'array float 4 4095996000.0 0.0 0.0 0.0)))
 
 (defbehavior target-scatter-spawn-test target ()
+  (when (> *scatter-ammo* 0)
+    (set! *scatter-ammo* (- *scatter-ammo* 1))
   (let* ((direction
            (vector-z-quaternion!
              (new 'stack-no-clear 'vector)
@@ -86,7 +88,7 @@
                        #f
                        :to self)))
 
-    (format #t "GUNFIRE: Five-projectile spread requested~%"))
+    (format #t "GUNFIRE: Five-projectile spread requested~%")))
   (none))
 
 (defstate target-load-wait (target)

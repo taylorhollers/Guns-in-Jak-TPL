@@ -143,6 +143,24 @@
 (defmethod hidden? ((this hud))
   (= (-> this next-state name) 'hud-hidden))
 
+
+(define-extern *scatter-ammo* int)
+
+
+
+(defun draw-scatter-ammo-hud ()
+  (if (and *target*
+           (= *master-mode* 'game)
+           (not (paused?))
+           (not (movie?))
+           (not *progress-process*)
+           (-> *target* gun-node-list)
+           (= (-> *target* node-list)
+              (-> *target* gun-node-list)))
+      (__pc-scatter-hud *scatter-ammo*)
+      (__pc-scatter-hud -1))
+  (none))
+
 (defstate hud-hidden (hud)
   :event
     (behavior ((proc process) (argc int) (message symbol) (block event-message-block))
@@ -178,7 +196,10 @@
   :post
     (behavior ()
       (if (-> self deactivate-when-hidden) (deactivate self))
-      (hud-update self)))
+      (hud-update self)
+      (when (and (= (-> self type symbol) 'hud-health)
+                 (not (-> self disable)))
+        (draw-scatter-ammo-hud))))
 
 (defstate hud-arriving (hud)
   :event
@@ -226,7 +247,10 @@
     (behavior ()
       (hud-update self)
       (draw-particles self)
-      (draw-hud self)))
+      (draw-hud self)
+      (when (and (= (-> self type symbol) 'hud-health)
+                 (not (-> self disable)))
+        (draw-scatter-ammo-hud))))
 
 (defstate hud-in (hud)
   :event

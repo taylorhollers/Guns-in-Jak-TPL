@@ -1,3 +1,4 @@
+#include "game/graphics/scatter_hud_state.h"
 #include "kmachine.h"
 
 #include <chrono>
@@ -1322,6 +1323,7 @@ void init_common_pc_port_functions(
   make_func_symbol_func("__send-gfx-dma-chain", (void*)send_gfx_dma_chain);
   // Called from game thread to upload a texture outside of the main DMA chain.
   make_func_symbol_func("__pc-texture-upload-now", (void*)pc_texture_upload_now);
+  make_func_symbol_func("__pc-scatter-hud", (void*)scatter_hud::publish);
   make_func_symbol_func("__pc-texture-relocate", (void*)pc_texture_relocate);
   // Called from the game thread at initialization. The game thread is the only one to touch the
   // mips2c function table (through the linker and ugh this function), so no locking is needed.

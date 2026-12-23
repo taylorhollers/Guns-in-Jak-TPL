@@ -884,10 +884,44 @@
   (none))
 
 (defun target-pos ((arg0 int))
-  (let ((a1-0 *target*))
+  (let ((obj *target*))
     (cond
-      (a1-0 (if (zero? arg0) (-> a1-0 control trans) (vector<-cspace! (new 'static 'vector) (-> a1-0 node-list data arg0))))
-      (else (camera-pos)))))
+      ((not obj)
+       (camera-pos))
+
+      ((zero? arg0)
+       (-> obj control trans))
+
+      (else
+       (let ((node (the-as cspace #f)))
+
+         (cond
+           ;; Resolve original joint names on the gun skeleton.
+           ((and (-> obj gun-node-list)
+                 (= (-> obj node-list)
+                    (-> obj gun-node-list)))
+            (when (and (-> obj old-node-list)
+                       (>= arg0 0)
+                       (< arg0 (-> obj old-node-list length)))
+              (let ((original
+                      (-> obj old-node-list data arg0)))
+                (when (-> original joint)
+                  (set! node
+                    (cspace-by-name obj
+                      (-> original joint name)))))))
+
+           ;; Preserve the original skeleton lookup.
+           ((and (>= arg0 0)
+                 (< arg0 (-> obj node-list length)))
+            (set! node (-> obj node-list data arg0))))
+
+         ;; Never access a missing bone.
+         (if (and node
+                  (nonzero? node)
+                  (nonzero? (-> node bone)))
+             (vector<-cspace!
+               (new 'static 'vector) node)
+             (-> obj control trans)))))))
 
 (defun target-cam-pos ()
   (let ((gp-0 *target*))
