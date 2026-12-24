@@ -18,6 +18,136 @@
        :lod-dist
        (new 'static 'array float 4 4095996000.0 0.0 0.0 0.0)))
 
+
+;; V19.0B: Direct Scatter Gun area damage
+(define *scatter-blast-range* (meters 6))
+(define *scatter-blast-height* (meters 2))
+(define *scatter-blast-hit-count* 0)
+(define *scatter-blast-hit-handles*
+  (new 'static 'array handle 64))
+
+(defun scatter-blast-register ((receiver process))
+  (let ((h (process->handle receiver))
+        (seen #f))
+    (dotimes (i *scatter-blast-hit-count*)
+      (when (= h (-> *scatter-blast-hit-handles* i))
+        (set! seen #t)))
+    (cond
+      ((and (not seen)
+            (< *scatter-blast-hit-count* 64))
+       (set! (-> *scatter-blast-hit-handles*
+                 *scatter-blast-hit-count*) h)
+       (+! *scatter-blast-hit-count* 1)
+       #t)
+      (else #f))))
+
+(defun scatter-blast-scan-list
+    ((entries engine)
+     (actor target)
+     (origin vector)
+     (direction vector))
+  (let ((entry (-> entries alive-list next0))
+        (hits 0))
+    (while (!= entry (-> entries alive-list-end))
+      (let ((shape
+              (the-as collide-shape-moving
+                (-> (the-as connection entry) param1))))
+        (when shape
+          (let ((receiver (-> shape process))
+                (prim (-> shape root-prim)))
+            (when (and receiver
+                       prim
+                       (!= receiver actor)
+                       (logtest?
+                         (-> prim prim-core collide-as)
+                         (collide-kind crate enemy)))
+              (let* ((center (-> prim prim-core world-sphere))
+                     (dx (- (-> center x) (-> origin x)))
+                     (dy (- (-> center y) (-> origin y)))
+                     (dz (- (-> center z) (-> origin z)))
+                     (forward
+                       (+ (* dx (-> direction x))
+                          (* dz (-> direction z))))
+                     (sideways
+                       (- (* dx (-> direction z))
+                          (* dz (-> direction x))))
+                     (dist2 (+ (* dx dx) (* dz dz))))
+                (when
+                  (and
+                    (> forward 0.0)
+                    (<= sideways forward)
+                    (>= sideways (- forward))
+                    (<= dist2
+                        (* *scatter-blast-range*
+                           *scatter-blast-range*))
+                    (<= dy *scatter-blast-height*)
+                    (>= dy (- *scatter-blast-height*))
+                    (scatter-blast-register receiver))
+                  (+! hits 1)
+                  (format #t "SCATTERSCAN: Candidate ~A~%"
+                          (-> receiver type))))))))
+      (set! entry (-> entry next0)))
+    hits))
+
+(defun scatter-blast-damage
+    ((actor target) (receiver process) (attack-id uint))
+  (when (and receiver
+             (type-type? (-> receiver type) process-drawable))
+    (let ((shape
+            (the-as collide-shape
+              (-> (the-as process-drawable receiver) root))))
+      (when (and shape
+                 (-> shape root-prim)
+                 (-> actor control root-prim))
+        (let ((contact (new 'stack 'touching-shapes-entry))
+              (pair (new 'stack 'touching-prims-entry))
+              (event (new 'stack-no-clear 'event-message-block)))
+
+          (set! (-> contact cshape1) (-> actor control))
+          (set! (-> contact cshape2) shape)
+          (set! (-> contact resolve-u) 0)
+          (set! (-> contact head) pair)
+
+          (set! (-> pair next) #f)
+          (set! (-> pair prev) #f)
+          (set! (-> pair allocated?) #t)
+          (set! (-> pair u) -1.0)
+
+          (set! (-> pair prim1 cprim)
+                (-> actor control root-prim))
+          (set! (-> pair prim2 cprim)
+                (-> shape root-prim))
+          (set! (-> pair prim1 has-tri?) #f)
+          (set! (-> pair prim2 has-tri?) #f)
+
+          (set! (-> event from) actor)
+          (set! (-> event num-params) 4)
+          (set! (-> event message) 'attack)
+          (set! (-> event param 0) (the-as uint contact))
+          (set! (-> event param 1) (the-as uint 'eco-yellow))
+          (set! (-> event param 2) attack-id)
+          (set! (-> event param 3) (the-as uint 0))
+
+          (format #t "SCATTERHIT: Attacking ~A~%"
+                  (-> receiver type))
+
+          (send-event-function receiver event)
+
+          (format #t "SCATTERHIT: Attack returned~%")))))
+  (none))
+
+(defun scatter-blast-apply ((actor target))
+  (+! *global-attack-id* 1)
+  (let ((attack-id (the-as uint *global-attack-id*)))
+    (dotimes (i *scatter-blast-hit-count*)
+      (let ((receiver
+              (handle->process
+                (-> *scatter-blast-hit-handles* i))))
+        (when receiver
+          (scatter-blast-damage actor receiver attack-id)))))
+  (set! *scatter-blast-hit-count* 0)
+  (none))
+
 (defbehavior target-scatter-spawn-test target ()
   (when (> *scatter-ammo* 0)
     (set! *scatter-ammo* (- *scatter-ammo* 1))
@@ -64,31 +194,23 @@
 
             (format #t "SCATTERWAVE: Visual spawned~%")))))
 
-    (dotimes (i 5)
-      (let ((spread (new-stack-vector0))
-            (angle (* (the float (- i 2)) 0.1339745)))
+    (set! *scatter-blast-hit-count* 0)
 
-        (set! (-> spread x)
-              (+ (-> direction x) (* (-> direction z) angle)))
+    (let ((hits
+            (+ (scatter-blast-scan-list
+                 *collide-hit-by-player-list*
+                 self origin direction)
+               (scatter-blast-scan-list
+                 *collide-usually-hit-by-player-list*
+                 self origin direction)
+               (scatter-blast-scan-list
+                 *collide-hit-by-others-list*
+                 self origin direction))))
+      (format #t "SCATTERSCAN: Candidates=~D~%" hits))
 
-        (set! (-> spread y) 0.0)
+    (scatter-blast-apply self)
 
-        (set! (-> spread z)
-              (- (-> direction z) (* (-> direction x) angle)))
-
-        (vector-normalize! spread
-                           (-> *TARGET-bank* yellow-projectile-speed))
-
-        (process-spawn projectile-yellow
-                       :init projectile-init-by-other
-                       (-> self entity)
-                       origin
-                       spread
-                       4104
-                       #f
-                       :to self)))
-
-    (format #t "GUNFIRE: Five-projectile spread requested~%")))
+    (format #t "GUNFIRE: Direct area blast~%")))
   (none))
 
 (defstate target-load-wait (target)
