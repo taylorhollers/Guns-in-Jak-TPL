@@ -2073,3 +2073,19 @@
    (:timer (seconds -0.005))
    (:flags (bit9 bit13))
    (:func 'part-first-person-hud-selector-func)))
+
+
+;; V19.4D: Compact muzzle flash
+(defpart 2301
+  :init-specs
+  ((:texture (starflash effects))
+   (:num 1.0)
+   (:scale-x (meters 0.95))
+   (:rot-z (degrees 0) (degrees 360))
+   (:scale-y :copy scale-x)
+   (:r 240.0)
+   (:g 175.0)
+   (:b 80.0)
+   (:a 110.0)
+   (:timer (seconds 0.09))
+   (:flags (bit2 bit3))))

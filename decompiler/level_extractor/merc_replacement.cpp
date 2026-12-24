@@ -276,18 +276,18 @@ if (model.nodes.at(joint_node_idx).name == "align") {
       for (auto& draw : effect.all_draws) {
         draw.mode.enable_ab();
         draw.mode.set_alpha_blend(
-            DrawMode::AlphaBlend::SRC_0_SRC_DST);
+            DrawMode::AlphaBlend::SRC_DST_SRC_DST);
         draw.mode.set_depth_write_enable(false);
       }
     }
 
     for (auto& color : out.new_colors) {
-      color[1] = static_cast<u8>(color[1] * 0.30f);
-      color[2] = static_cast<u8>(color[2] * 0.18f);
-      color[3] = static_cast<u8>(color[3] * 0.70f);
+      color[1] = static_cast<u8>(color[1] * 1.0f);
+      color[2] = static_cast<u8>(color[2] * 1.0f);
+      color[3] = static_cast<u8>(color[3] * 1.0f);
     }
 
-    lg::info("SCATTERWAVE: Additive red tint enabled");
+    lg::info("SCATTERWAVE: Alpha-blended red tint enabled");
   }
 
   for (auto& effect : out.new_model.effects) {

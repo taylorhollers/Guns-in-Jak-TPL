@@ -20,13 +20,37 @@
 
 
 ;; V19.0B: Direct Scatter Gun area damage
-(define *scatter-blast-range* (meters 6))
+(define *scatter-blast-range* (meters 7.0))
+(define *scatter-blast-spread-tan* 2.144507)
 (define *scatter-blast-height* (meters 2))
 (define *scatter-blast-hit-count* 0)
 (define *scatter-blast-hit-handles*
   (new 'static 'array handle 64))
 
-(defun scatter-blast-register ((receiver process))
+
+;; V19.7A: Per-shot damage queues
+(define *scatter-blast-hit-distances*
+  (new 'static 'array float 64))
+
+(define *scatter-job-waves*
+  (new 'static 'array handle 8))
+
+(define *scatter-job-actors*
+  (new 'static 'array handle 8))
+
+(define *scatter-job-attack-ids*
+  (new 'static 'array uint 8))
+
+(define *scatter-job-counts*
+  (new 'static 'array int 8))
+
+(define *scatter-job-targets*
+  (new 'static 'array handle 512))
+
+(define *scatter-job-distances*
+  (new 'static 'array float 512))
+
+(defun scatter-blast-register ((receiver process) (distance float))
   (let ((h (process->handle receiver))
         (seen #f))
     (dotimes (i *scatter-blast-hit-count*)
@@ -37,9 +61,55 @@
             (< *scatter-blast-hit-count* 64))
        (set! (-> *scatter-blast-hit-handles*
                  *scatter-blast-hit-count*) h)
+       (set! (-> *scatter-blast-hit-distances*
+                 *scatter-blast-hit-count*) distance)
        (+! *scatter-blast-hit-count* 1)
        #t)
       (else #f))))
+
+
+;; V19.7D: Individual enemy collision spheres
+(defun scatter-blast-group-distance
+    ((group collide-shape-prim-group)
+     (origin vector)
+     (direction vector))
+  (let ((best -1.0))
+    (dotimes (i (-> group num-prims))
+      (let ((child (-> group prims i)))
+        (when (and child
+                   (type-type? (-> child type)
+                               collide-shape-prim-sphere)
+                   (logtest?
+                     (-> child prim-core collide-as)
+                     (collide-kind enemy)))
+          (let* ((center (-> child prim-core world-sphere))
+                 (radius (-> center w))
+                 (dx (- (-> center x) (-> origin x)))
+                 (dy (- (-> center y) (-> origin y)))
+                 (dz (- (-> center z) (-> origin z)))
+                 (forward
+                   (+ (* dx (-> direction x))
+                      (* dz (-> direction z))))
+                 (sideways
+                   (- (* dx (-> direction z))
+                      (* dz (-> direction x))))
+                 (distance
+                   (fmax 0.0
+                         (- (sqrtf (+ (* dx dx) (* dz dz)))
+                            radius)))
+                 (width
+                   (+ (* forward *scatter-blast-spread-tan*)
+                      (* radius 2.3662))))
+            (when (and (> radius 0.0)
+                       (> (+ forward radius) 0.0)
+                       (<= sideways width)
+                       (>= sideways (- width))
+                       (<= distance *scatter-blast-range*)
+                       (<= dy (+ *scatter-blast-height* radius))
+                       (>= dy (- (+ *scatter-blast-height* radius))))
+              (when (or (< best 0.0) (< distance best))
+                (set! best distance)))))))
+    best))
 
 (defun scatter-blast-scan-list
     ((entries engine)
@@ -61,6 +131,23 @@
                        (logtest?
                          (-> prim prim-core collide-as)
                          (collide-kind crate enemy)))
+              (if (and
+                    (type-type? (-> prim type)
+                                collide-shape-prim-group)
+                    (logtest? (-> prim prim-core collide-as)
+                              (collide-kind enemy))
+                    (not (logtest? (-> prim prim-core collide-as)
+                                   (collide-kind crate))))
+                (let ((distance
+                        (scatter-blast-group-distance
+                          (the-as collide-shape-prim-group prim)
+                          origin direction)))
+                  (when (and (>= distance 0.0)
+                             (scatter-blast-register receiver distance))
+                    (+! hits 1)
+                    (format #t "SCATTERGROUP: Hit ~A distance=~F~%"
+                            (-> receiver type)
+                            (/ distance 4096.0))))
               (let* ((center (-> prim prim-core world-sphere))
                      (dx (- (-> center x) (-> origin x)))
                      (dy (- (-> center y) (-> origin y)))
@@ -71,21 +158,32 @@
                      (sideways
                        (- (* dx (-> direction z))
                           (* dz (-> direction x))))
-                     (dist2 (+ (* dx dx) (* dz dz))))
+                     (dist2 (+ (* dx dx) (* dz dz)))
+                     (radius
+                       (fmin (meters 1)
+                             (fmax 0.0 (-> center w))))
+                     (distance
+                       (fmax 0.0
+                             (- (sqrtf dist2) radius))))
+                (format #t "SCATTERCHECK: ~A forward=~F side=~F height=~F distance=~F~%"
+                        (-> receiver type)
+                        (/ forward 4096.0)
+                        (/ sideways 4096.0)
+                        (/ dy 4096.0)
+                        (/ (sqrtf dist2) 4096.0))
+
                 (when
                   (and
                     (> forward 0.0)
-                    (<= sideways forward)
-                    (>= sideways (- forward))
-                    (<= dist2
-                        (* *scatter-blast-range*
-                           *scatter-blast-range*))
+                    (<= sideways (* forward *scatter-blast-spread-tan*))
+                    (>= sideways (- (* forward *scatter-blast-spread-tan*)))
+                    (<= distance *scatter-blast-range*)
                     (<= dy *scatter-blast-height*)
                     (>= dy (- *scatter-blast-height*))
-                    (scatter-blast-register receiver))
+                    (scatter-blast-register receiver distance))
                   (+! hits 1)
                   (format #t "SCATTERSCAN: Candidate ~A~%"
-                          (-> receiver type))))))))
+                          (-> receiver type)))))))))
       (set! entry (-> entry next0)))
     hits))
 
@@ -148,6 +246,109 @@
   (set! *scatter-blast-hit-count* 0)
   (none))
 
+;; V19.5E: Scatter wave animation fade
+
+(defun scatter-blast-queue
+    ((actor target) (wave-handle handle))
+  (when (> *scatter-blast-hit-count* 0)
+    (let ((slot -1))
+      (dotimes (i 8)
+        (when (and (< slot 0)
+                   (or (= (-> *scatter-job-waves* i)
+                          (the-as handle 0))
+                       (not (handle->process
+                             (-> *scatter-job-waves* i)))))
+          (set! slot i)))
+
+      (if (< slot 0)
+          (scatter-blast-apply actor)
+          (begin
+            (+! *global-attack-id* 1)
+            (set! (-> *scatter-job-waves* slot) wave-handle)
+            (set! (-> *scatter-job-actors* slot)
+                  (process->handle actor))
+            (set! (-> *scatter-job-attack-ids* slot)
+                  (the-as uint *global-attack-id*))
+            (set! (-> *scatter-job-counts* slot)
+                  *scatter-blast-hit-count*)
+
+            (dotimes (i *scatter-blast-hit-count*)
+              (let ((idx (+ (* slot 64) i)))
+                (set! (-> *scatter-job-targets* idx)
+                      (-> *scatter-blast-hit-handles* i))
+                (set! (-> *scatter-job-distances* idx)
+                      (-> *scatter-blast-hit-distances* i))))
+
+            (format #t "SCATTERSYNC: Shot queued~%")
+            (set! *scatter-blast-hit-count* 0)))))
+  (none))
+
+(defun scatter-blast-tick
+    ((wave manipy) (frame float) (end-frame float))
+  (when (> end-frame 0.0)
+    (let* ((wh (process->handle wave))
+           (progress
+             (fmin 1.0
+                   (fmax 0.0
+                         (/ frame (* end-frame 0.50)))))
+           (reach (* *scatter-blast-range* progress)))
+
+      (dotimes (slot 8)
+        (when (= wh (-> *scatter-job-waves* slot))
+          (let ((actor
+                  (handle->process
+                    (-> *scatter-job-actors* slot)))
+                (remaining 0))
+
+            (when actor
+              (dotimes (i (-> *scatter-job-counts* slot))
+                (let* ((idx (+ (* slot 64) i))
+                       (h (-> *scatter-job-targets* idx)))
+
+                  (when (!= h (the-as handle 0))
+                    (if (<= (-> *scatter-job-distances* idx)
+                            reach)
+                        (begin
+                          (set! (-> *scatter-job-targets* idx)
+                                (the-as handle 0))
+                          (let ((receiver (handle->process h)))
+                            (when receiver
+                              (scatter-blast-damage
+                                (the-as target actor)
+                                receiver
+                                (-> *scatter-job-attack-ids* slot))))
+                          (format #t "SCATTERSYNC: Wave reached target~%"))
+                        (+! remaining 1))))))
+
+            (when (zero? remaining)
+              (set! (-> *scatter-job-waves* slot)
+                    (the-as handle 0))))))))
+  (none))
+
+(defbehavior scatter-wave-fade-post manipy ()
+  (let* ((frame (ja-frame-num 0))
+         (end-frame
+           (the float (+ (-> (ja-group) data 0 length) -2)))
+         (fade-start (* end-frame 0.70)))
+
+    (scatter-blast-tick self frame end-frame)
+
+    (when (and (> end-frame 0.0)
+               (> frame fade-start))
+
+      (let ((alpha
+              (if (>= frame end-frame)
+                  0.0
+                  (* 1.0
+                     (/ (- end-frame frame)
+                        (- end-frame fade-start))))))
+
+        (set-vector! (-> self draw color-mult)
+                     1.0 0.45 0.30 alpha)
+
+        (format #t "WAVEFADE: Updating~%"))))
+  (none))
+
 (defbehavior target-scatter-spawn-test target ()
   (when (> *scatter-ammo* 0)
     (set! *scatter-ammo* (- *scatter-ammo* 1))
@@ -158,7 +359,8 @@
          (origin
            (vector<-cspace!
              (new 'stack-no-clear 'vector)
-             (-> self node-list data 46))))
+             (-> self node-list data 46)))
+         (wave-handle (the-as handle 0)))
 
     (set! (-> direction y) 0.0)
     (vector-normalize! direction 1.0)
@@ -166,20 +368,28 @@
     (vector+float*! origin origin direction 2048.0)
 
     ;; Spawn one animated visual effect per shot.
+    (format #t "WAVETRACE 1: Checking art group~%")
     (when (art-group-get-by-name
             (-> *level* level-default)
             "scatter-wave-test")
 
+      (format #t "WAVETRACE 2: Art group found~%")
       (set! (-> *scatter-wave-sg* art-group-name)
             "scatter-wave-test")
       (set! (-> *scatter-wave-sg* jgeo) 0)
       (set! (-> *scatter-wave-sg* janim) 2)
       (set! (-> *scatter-wave-sg* mgeo 0) 1)
 
+      (format #t "WAVETRACE 3: Requesting spawn~%")
       (let ((wave-ptr
-              (manipy-spawn origin #f *scatter-wave-sg* #f
+              (manipy-spawn
+                (vector<-cspace!
+                  (new 'stack-no-clear 'vector)
+                  (-> self node-list data 46))
+                #f *scatter-wave-sg* #f
                             :to self)))
 
+        (format #t "WAVETRACE 4: Spawn call returned~%")
         (when wave-ptr
           (let ((wave
                   (the-as manipy (ppointer->process wave-ptr))))
@@ -187,9 +397,28 @@
             (quaternion-copy! (-> wave root quat)
                               (-> self control quat))
 
-            (set-vector! (-> wave root scale)
-                         0.25 0.25 0.25 1.0)
+            ;; V19.6D: Compensate for forward movement.
+            (when (> (-> self control ctrl-xz-vel) 2048.0)
+              (vector+float*!
+                (-> wave root trans)
+                (-> wave root trans)
+                direction
+                (fmin 5120.0
+                      (+ 512.0
+                         (* (-> self control ctrl-xz-vel)
+                            0.10))))
+              (format #t "SCATTERWAVE: Movement compensated~%"))
 
+
+            (set-vector! (-> wave root scale)
+                         0.46 0.53 0.58 1.0)
+
+            ;; V19.2A: Red scatter shockwave tint
+            (set-vector! (-> wave draw color-mult)
+                         1.0 0.45 0.30 1.0)
+
+            (set! wave-handle (process->handle wave))
+            (send-event wave 'post-hook scatter-wave-fade-post)
             (send-event wave 'anim-mode 'play1)
 
             (format #t "SCATTERWAVE: Visual spawned~%")))))
@@ -208,7 +437,23 @@
                  self origin direction))))
       (format #t "SCATTERSCAN: Candidates=~D~%" hits))
 
-    (scatter-blast-apply self)
+    (if (!= wave-handle (the-as handle 0))
+        (scatter-blast-queue self wave-handle)
+        (scatter-blast-apply self))
+
+    ;; V19.4C: Existing particle diagnostic
+    (let ((flash (-> *part-id-table* 2301)))
+      (cond
+        ((and flash (nonzero? flash))
+         (format #t "FLASHTRACE 1: Particle found~%")
+         (launch-particles flash
+           (vector<-cspace!
+             (new 'stack-no-clear 'vector)
+             (-> self node-list data 46))
+           :rate 1.0)
+         (format #t "FLASHTRACE 2: Launch returned~%"))
+        (else
+         (format #t "FLASHTRACE: Particle unavailable~%"))))
 
     (format #t "GUNFIRE: Direct area blast~%")))
   (none))
