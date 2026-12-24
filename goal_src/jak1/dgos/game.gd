@@ -329,6 +329,7 @@
   "gun-ag.go"
   "eichar-gun-test-ag.go"
   "scatter-wave-test-ag.go"
+  "scatter-ammo-red-ag.go"
   "eichar-board+0-ag.go"
   "deathcam-ag.go"
   "game-cnt.go"

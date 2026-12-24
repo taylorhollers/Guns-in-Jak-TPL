@@ -659,6 +659,137 @@
   (set! (-> this fact) (new 'process 'fact-info this (-> this pickup-type) (-> this pickup-amount)))
   this)
 
+
+;; V18.2 - Scatter Gun ammunition pickup
+
+(define-extern *scatter-ammo* int)
+
+(define *scatter-ammo-sg*
+  (new 'static 'skeleton-group
+       :bounds (new 'static 'vector :w 16384.0)
+       :lod-dist
+       (new 'static 'array float 4 4095996000.0 0.0 0.0 0.0)))
+
+(deftype scatter-ammo-item (process)
+  ((spawn-pos vector :inline)
+   (drop-time time-frame))
+  (:states scatter-ammo-item-live))
+
+
+(defstate scatter-ammo-item-live (scatter-ammo-item)
+  :code
+    (behavior ()
+      (+! (-> self spawn-pos y) 2048.0)
+
+      (let ((ptr
+              (manipy-spawn
+                (-> self spawn-pos)
+                #f
+                *scatter-ammo-sg*
+                #f
+                :to self)))
+
+        (when ptr
+          (let* ((visual
+                   (the-as manipy (ppointer->process ptr)))
+                 (visual-handle (process->handle visual))
+                 (collected #f))
+
+            (set-vector! (-> visual root scale)
+                         4.0 4.0 4.0 1.0)
+
+            (set-time! (-> self drop-time))
+
+            (format #t "AMMODROP: Static pickup spawned~%")
+
+            (while
+              (and (not collected)
+                   (not (time-elapsed?
+                          (-> self drop-time)
+                          (seconds 60))))
+
+              (when
+                (and *target*
+                     (< *scatter-ammo* 25)
+                     (time-elapsed?
+                       (-> self drop-time)
+                       (seconds 1))
+                     (< (vector-vector-distance
+                          (-> self spawn-pos)
+                          (-> *target* control trans))
+                        4096.0))
+
+                (set! *scatter-ammo*
+                      (min 25 (+ *scatter-ammo* 5)))
+
+                (sound-play "pill-pickup")
+                (set! collected #t)
+
+                (format #t
+                        "AMMOPICKUP: Ammo now ~D/25~%"
+                        *scatter-ammo*))
+
+              (suspend))
+
+            (format #t "AMMOCLEANUP: Removing pickup~%")
+
+            (let ((item (handle->process visual-handle)))
+              (when item (deactivate item))))))
+
+      (deactivate self)))
+
+(defbehavior scatter-ammo-item-init scatter-ammo-item
+  ((pos vector))
+  (format #t "AMMOTRACE 5: Process initialized~%")
+  (stack-size-set! (-> self main-thread) 512)
+  (set! (-> self spawn-pos quad) (-> pos quad))
+  (format #t "AMMOTRACE 6: Entering pickup state~%")
+  (go scatter-ammo-item-live)
+  (none))
+
+(defun scatter-ammo-drop-at-crate ((pos vector))
+  (format #t "AMMOTRACE 1: Drop requested~%")
+  (when
+    (art-group-get-by-name
+      (-> *level* level-default)
+      "scatter-ammo-red")
+
+    (format #t "AMMOTRACE 2: Art group found~%")
+    (set! (-> *scatter-ammo-sg* art-group-name)
+          "scatter-ammo-red")
+    (set! (-> *scatter-ammo-sg* jgeo) 0)
+    (set! (-> *scatter-ammo-sg* janim) 2)
+    (set! (-> *scatter-ammo-sg* mgeo 0) 1)
+
+    (let ((ground (new 'stack-no-clear 'vector))
+          (hit (new 'stack-no-clear 'collide-tri-result)))
+
+      (set! (-> ground quad) (-> pos quad))
+      (+! (-> ground y) 12288.0)
+      (format #t "AMMOTRACE 3: Before ground probe~%")
+
+      (if
+        (>=
+          (fill-and-probe-using-y-probe
+            *collide-cache*
+            ground
+            81920.0
+            (collide-kind background)
+            (the-as process-drawable #f)
+            hit
+            (new 'static 'pat-surface :noentity #x1))
+          0.0)
+        (set! (-> ground quad) (-> hit intersect quad))
+        (set! (-> ground quad) (-> pos quad)))
+
+      (format #t "AMMOTRACE 4: Before process spawn~%")
+      (process-spawn scatter-ammo-item
+                     :init scatter-ammo-item-init
+                     ground
+                     :to *entity-pool*)))
+
+  (none))
+
 (defskelgroup *money-sg*
   money
   money-lod0-jg

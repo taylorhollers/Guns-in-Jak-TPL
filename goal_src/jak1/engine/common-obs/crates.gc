@@ -4,6 +4,8 @@
 (require "engine/common-obs/collectables.gc")
 (declare-type crate process-drawable)
 
+(define-extern scatter-ammo-drop-at-crate (function vector none))
+
 (declare-type crate-buzzer crate)
 
 ;; DECOMP BEGINS
@@ -705,6 +707,13 @@
           (pickup-type eco-red)
           (pickup-type fuel-cell))
          (go-virtual special-contents-die)))
+      (when (and (not arg0)
+                 (= (-> self type) crate)
+                 (= (-> self look) 'wood)
+                 (= (-> self defense) 'wood)
+                 (= (-> self fact pickup-type)
+                    (pickup-type eco-pill-random)))
+        (scatter-ammo-drop-at-crate (-> self root trans)))
       (drop-pickup (-> self fact) #t *entity-pool* (the-as fact-info #f) arg1)
       (process-entity-status! self (entity-perm-status dead) #t)
       (process-entity-status! self (entity-perm-status complete) #t)

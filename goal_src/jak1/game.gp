@@ -1684,6 +1684,7 @@
 (build-actor "gun" :texture-bucket 2 :force-run #t)
 (build-actor "eichar-gun-test" :texture-bucket 2 :force-run #t :framerate 60 :joint-channel 24)
 (build-actor "scatter-wave-test" :texture-bucket 2 :force-run #t :framerate 60 :joint-channel 24)
+(build-actor "scatter-ammo-red" :texture-bucket 2 :force-run #t :framerate 60 :joint-channel 24)
 (build-actor "eichar-board+0" :texture-bucket 2 :force-run #t :framerate 60 :joint-channel 24)
 ;;;;;;;;;;;;;;;;;;;;;
 ;; Game Engine Code
