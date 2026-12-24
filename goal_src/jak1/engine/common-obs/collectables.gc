@@ -676,11 +676,12 @@
   (:states scatter-ammo-item-live))
 
 
+(define-extern scatter-ammo-tint-start (function process-drawable none))
+
 (defstate scatter-ammo-item-live (scatter-ammo-item)
   :code
     (behavior ()
       (+! (-> self spawn-pos y) 2048.0)
-
       (let ((ptr
               (manipy-spawn
                 (-> self spawn-pos)
@@ -688,19 +689,20 @@
                 *scatter-ammo-sg*
                 #f
                 :to self)))
-
         (when ptr
           (let* ((visual
                    (the-as manipy (ppointer->process ptr)))
                  (visual-handle (process->handle visual))
-                 (collected #f))
+                 (collected #f)
+                 (pulling #f)
+                 (age 0.0)
+                 (pull-age 0.0))
 
             (set-vector! (-> visual root scale)
                          4.0 4.0 4.0 1.0)
-
             (set-time! (-> self drop-time))
 
-            (format #t "AMMODROP: Static pickup spawned~%")
+            (format #t "AMMODROP: Dynamic pickup spawned~%")
 
             (while
               (and (not collected)
@@ -708,31 +710,92 @@
                           (-> self drop-time)
                           (seconds 60))))
 
-              (when
-                (and *target*
-                     (< *scatter-ammo* 25)
-                     (time-elapsed?
-                       (-> self drop-time)
-                       (seconds 1))
-                     (< (vector-vector-distance
-                          (-> self spawn-pos)
-                          (-> *target* control trans))
-                        4096.0))
+              (let ((item (handle->process visual-handle)))
+                (if item
+                  (let* ((model (the-as manipy item))
+                         (dt (seconds-per-frame)))
 
-                (set! *scatter-ammo*
-                      (min 25 (+ *scatter-ammo* 5)))
+                    (set! age (+ age dt))
 
-                (sound-play "pill-pickup")
-                (set! collected #t)
+                    (cond
+                      (pulling
+                       (if *target*
+                         (let ((blend (min 1.0 (* dt 18.0))))
+                           (set! pull-age (+ pull-age dt))
 
-                (format #t
-                        "AMMOPICKUP: Ammo now ~D/25~%"
-                        *scatter-ammo*))
+                           (set! (-> model root trans x)
+                             (+ (-> model root trans x)
+                                (* blend
+                                   (- (-> *target* control trans x)
+                                      (-> model root trans x)))))
 
-              (suspend))
+                           (set! (-> model root trans y)
+                             (+ (-> model root trans y)
+                                (* blend
+                                   (- (+ (-> *target* control trans y)
+                                         3072.0)
+                                      (-> model root trans y)))))
+
+                           (set! (-> model root trans z)
+                             (+ (-> model root trans z)
+                                (* blend
+                                   (- (-> *target* control trans z)
+                                      (-> model root trans z)))))
+
+                           (when (>= pull-age 0.22)
+                             (set! *scatter-ammo*
+                                   (min 25 (+ *scatter-ammo* 5)))
+                             (sound-play "pill-pickup")
+                             (scatter-ammo-tint-start (the-as process-drawable *target*))
+                             (set! collected #t)
+                             (format #t
+                               "AMMOPICKUP: Ammo now ~D/25~%"
+                               *scatter-ammo*)))
+                         (begin
+                           (set! pulling #f)
+                           (set! pull-age 0.0))))
+
+                      ((< age 0.45)
+                       (let ((tval (/ age 0.45)))
+                         (set! (-> model root trans y)
+                           (+ (-> self spawn-pos y)
+                              (* 1024.0 tval)
+                              (* 12000.0 tval
+                                 (- 1.0 tval))))))
+
+                      (else
+                       (set! (-> model root trans x)
+                             (-> self spawn-pos x))
+                       (set! (-> model root trans z)
+                             (-> self spawn-pos z))
+
+                       (set! (-> model root trans y)
+                         (+ (-> self spawn-pos y)
+                            1024.0
+                            (* 512.0
+                               (sin (* age 65536.0)))))
+
+                       (when
+                         (and *target*
+                              (< (vector-vector-distance
+                                   (-> model root trans)
+                                   (-> *target* control trans))
+                                 5500.0))
+                         (set! pulling #t)
+                         (set! pull-age 0.0)
+                         (format #t "AMMOPULL: Attracted~%"))))
+
+                    (quaternion-rotate-y!
+                      (-> model root quat)
+                      (-> model root quat)
+                      (* 16384.0 dt)))
+
+                  (set! collected #t)))
+
+              (when (not collected)
+                (suspend)))
 
             (format #t "AMMOCLEANUP: Removing pickup~%")
-
             (let ((item (handle->process visual-handle)))
               (when item (deactivate item))))))
 

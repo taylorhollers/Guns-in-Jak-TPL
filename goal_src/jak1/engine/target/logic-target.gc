@@ -907,6 +907,9 @@
   0
   (none))
 
+(define-extern scatter-ammo-tint-update
+  (function process-drawable none))
+
 (defbehavior target-real-post target ()
   (let ((gp-0 (the int (-> *display* time-ratio))))
     (set-time-ratios *display* 1.0)
@@ -960,6 +963,7 @@
                'draw
                (new 'static 'rgba :r #x40 :b #x40 :a #x80)))
   (ja-post)
+  (scatter-ammo-tint-update (the-as process-drawable self))
   (if *debug-segment*
     (add-frame (-> *display* frames (-> *display* on-screen) frame profile-bar 0) 'draw (new 'static 'rgba :r #x80 :a #x80)))
   (joint-points)
@@ -1095,6 +1099,7 @@
                (new 'static 'rgba :r #x40 :b #x40 :a #x80)))
   (when *scatter-gun-post-trace* (format #t "GUNPOST 7: Animation evaluation~%"))
   (ja-post)
+  (scatter-ammo-tint-update (the-as process-drawable self))
   (scatter-measure-jump 'gun)
   (target-calc-camera-pos)
   (if *debug-segment*

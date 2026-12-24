@@ -667,6 +667,47 @@
   (none))
 
 ;; WARN: Function ja-post has a return type of none, but the expression builder found a return statement.
+;; Scatter ammunition pickup tint
+(define *scatter-tint-active* #f)
+(define *scatter-tint-time* (the-as time-frame 0))
+(define *scatter-tint-base-g* 1.0)
+(define *scatter-tint-base-b* 1.0)
+
+(defun scatter-ammo-tint-start ((actor process-drawable))
+  (when (not *scatter-tint-active*)
+    (set! *scatter-tint-base-g*
+          (-> actor draw color-mult y))
+    (set! *scatter-tint-base-b*
+          (-> actor draw color-mult z))
+    (format #t "AMMOFLASH: Original colors saved~%"))
+  (set! *scatter-tint-time* (current-time))
+  (set! *scatter-tint-active* #t)
+  (format #t "AMMOFLASH: Tint requested~%")
+  (none))
+
+(defun scatter-ammo-tint-update ((actor process-drawable))
+  (when *scatter-tint-active*
+    (cond
+      ((time-elapsed? *scatter-tint-time* (seconds 0.35))
+       (set! (-> actor draw color-mult y)
+             *scatter-tint-base-g*)
+       (set! (-> actor draw color-mult z)
+             *scatter-tint-base-b*)
+       (set! *scatter-tint-active* #f)
+       (format #t "AMMOFLASH: Original colors restored~%"))
+      (else
+       (let* ((fraction
+                (fmin 1.0
+                  (/ (the float
+                       (- (current-time) *scatter-tint-time*))
+                     (the float (seconds 0.35)))))
+              (factor (+ 0.20 (* 0.80 fraction))))
+         (set! (-> actor draw color-mult y)
+               (* *scatter-tint-base-g* factor))
+         (set! (-> actor draw color-mult z)
+               (* *scatter-tint-base-b* factor))))))
+  (none))
+
 (defbehavior ja-post process-drawable ()
   (when (nonzero? (-> self draw))
     (let ((gp-1 (logtest? (-> self draw status) (draw-status no-skeleton-update))))
